@@ -1,0 +1,37 @@
+﻿name: Build DML
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Run DML Build Script
+        shell: pwsh
+        run: |
+          .\tools\build_dml.ps1 -NonInteractive
+
+      - name: Collect Build Artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release_package" | Out-Null
+          Get-ChildItem -Recurse -File -Include ai.exe,*.dll | Where-Object { $_.FullName -notmatch '\\modules\\' -and $_.FullName -notmatch '\\_downloads\\' -and $_.FullName -notmatch '\\release_package\\' } | Copy-Item -Destination "release_package" -Force
+          Get-ChildItem "release_package"
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vision-pipeline-dml
+          path: release_package/
