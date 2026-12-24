@@ -1,0 +1,79 @@
+﻿# Prerequisites
+*.d
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Compiled Object files
+*.slo
+*.lo
+*.o
+*.obj
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Compiled Dynamic libraries
+*.so
+*.dylib
+
+# Fortran module files
+*.mod
+*.smod
+
+# Compiled Static libraries
+*.lai
+*.la
+*.a
+*.lib
+
+# Executables
+*.exe
+*.out
+*.app
+
+# CMake
+[Cc]MakeCache.txt
+[Cc]MakeFiles/
+cmake_install.cmake
+compile_commands.json
+CMakePresets.json.user
+/build/
+benchmark_results/
+node_graphs.ini
+node_graphs.ini.tmp
+**/benchmark_results/
+cmake-build-*/
+tools/.bin/
+
+# modules
+.vs
+vision_pipeline/x64
+x64
+packages
+/vision_pipeline/modules/opencv
+/vision_pipeline/modules/_downloads
+/vision_pipeline/screenshots/
+/vision_pipeline/cudnn64_9.dll
+/vision_pipeline/opencv_world4100.dll
+/vision_pipeline/modules/glfw-3.4
+/vision_pipeline/modules/glfw-3.4.bin.WIN64
+/vision_pipeline/imgui.ini
+/vision_pipeline/models
+/vision_pipeline/depth_models/*.engine
+/vision_pipeline/modules/SimpleIni.h
+/vision_pipeline/modules/serial
+/vision_pipeline/modules/licenseguard
+/vision_pipeline/modules/makcu-cpp-1.3.4
+/vision_pipeline/modules/obs-teleport-main
+/vision_pipeline/modules/cudnn
+/vision_pipeline/config.ini
+/vision_pipeline/modules/TensorRT-10.14.1.48
+/vision_pipeline/modules/TensorRT-*
+setup_opencv_dml_run.log
+setup_opencv_dml_run.log
+agents.md
+!vision_pipeline/modules/medius-capi/**
