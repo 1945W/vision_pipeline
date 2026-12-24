@@ -136,36 +136,36 @@ function(vision_pipeline_require_file path description)
     endif()
 endfunction()
 
-function(vision_pipeline_copy_if_exists Object path)
+function(vision_pipeline_copy_if_exists target path)
     if(EXISTS "${path}")
         add_custom_command(
-            Object ${Object}
+            TARGET ${target}
             POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${path}" "$<Object_FILE_DIR:${Object}>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${path}" "$<TARGET_FILE_DIR:${target}>"
             VERBATIM
         )
     endif()
 endfunction()
 
-function(vision_pipeline_remove_runtime_files Object)
-    set(_script "${CMAKE_CURRENT_BINARY_DIR}/${Object}_remove_stale_runtime.cmake")
-    file(WRITE "${_script}" "if(NOT DEFINED Object_DIR)\n  message(FATAL_ERROR \"Object_DIR is not set\")\nendif()\nset(_patterns\n")
+function(vision_pipeline_remove_runtime_files target)
+    set(_script "${CMAKE_CURRENT_BINARY_DIR}/${target}_remove_stale_runtime.cmake")
+    file(WRITE "${_script}" "if(NOT DEFINED TARGET_DIR)\n  message(FATAL_ERROR \"TARGET_DIR is not set\")\nendif()\nset(_patterns\n")
     foreach(_pattern IN LISTS ARGN)
         file(APPEND "${_script}" "  \"${_pattern}\"\n")
     endforeach()
     file(APPEND "${_script}" [=[
 )
 foreach(_pattern IN LISTS _patterns)
-  file(GLOB _matches "${Object_DIR}/${_pattern}")
+  file(GLOB _matches "${TARGET_DIR}/${_pattern}")
   if(_matches)
     file(REMOVE ${_matches})
   endif()
 endforeach()
 ]=])
     add_custom_command(
-        Object ${Object}
+        TARGET ${target}
         POST_BUILD
-        COMMAND ${CMAKE_COMMAND} "-DObject_DIR=$<Object_FILE_DIR:${Object}>" -P "${_script}"
+        COMMAND ${CMAKE_COMMAND} "-DTARGET_DIR=$<TARGET_FILE_DIR:${target}>" -P "${_script}"
         VERBATIM
     )
 endfunction()
@@ -211,15 +211,15 @@ if(vision_pipeline_OPENCV_INCLUDE_DIR STREQUAL "" OR
 endif()
 
 if(vision_pipeline_CPPWINRT_INCLUDE_DIR STREQUAL "")
-    if(DEFINED CMAKE_VS_WINDOWS_Object_PLATFORM_VERSION AND DEFINED ENV{WindowsSdkDir})
+    if(DEFINED CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION AND DEFINED ENV{WindowsSdkDir})
         file(TO_CMAKE_PATH "$ENV{WindowsSdkDir}" _winsdk_dir)
-        set(vision_pipeline_CPPWINRT_INCLUDE_DIR "${_winsdk_dir}/Include/${CMAKE_VS_WINDOWS_Object_PLATFORM_VERSION}/cppwinrt")
+        set(vision_pipeline_CPPWINRT_INCLUDE_DIR "${_winsdk_dir}/Include/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/cppwinrt")
     endif()
 endif()
 
 if(vision_pipeline_CPPWINRT_INCLUDE_DIR STREQUAL "")
-    if(DEFINED CMAKE_VS_WINDOWS_Object_PLATFORM_VERSION)
-        set(_vs_sdk_candidate "C:/Program Files (x86)/Windows Kits/10/Include/${CMAKE_VS_WINDOWS_Object_PLATFORM_VERSION}/cppwinrt")
+    if(DEFINED CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
+        set(_vs_sdk_candidate "C:/Program Files (x86)/Windows Kits/10/Include/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/cppwinrt")
         if(EXISTS "${_vs_sdk_candidate}/winrt/base.h")
             set(vision_pipeline_CPPWINRT_INCLUDE_DIR "${_vs_sdk_candidate}")
         endif()
@@ -268,20 +268,20 @@ set(vision_pipeline_SOURCES
     "${SRC_DIR}/modules/makcu/src/makcu_c.cpp"
     "${SRC_DIR}/modules/makcu/src/serialport.cpp"
     "${SRC_DIR}/mem/cpu_affinity_manager.cpp"
-    "${SRC_DIR}/mouse/ghub.cpp"
-    "${SRC_DIR}/mouse/hid.c"
-    "${SRC_DIR}/mouse/KmboxAConnection.cpp"
-    "${SRC_DIR}/mouse/kmboxA.cpp"
-    "${SRC_DIR}/mouse/kmboxNetConnection.cpp"
-    "${SRC_DIR}/mouse/kmbox_net/kmboxNet.cpp"
-    "${SRC_DIR}/mouse/Makcu.cpp"
-    "${SRC_DIR}/mouse/MouseInput.cpp"
-    "${SRC_DIR}/mouse/mouse.cpp"
-    "${SRC_DIR}/mouse/rzctl.cpp"
-    "${SRC_DIR}/mouse/Teensy41RawHid.cpp"
-    "${SRC_DIR}/mouse/Arduino.cpp"
-    "${SRC_DIR}/mouse/RP2350.cpp"
-    "${SRC_DIR}/mouse/vision_pipelineObject.cpp"
+    "${SRC_DIR}/input_devices/ghub.cpp"
+    "${SRC_DIR}/input_devices/hid.c"
+    "${SRC_DIR}/input_devices/KmboxAConnection.cpp"
+    "${SRC_DIR}/input_devices/kmboxA.cpp"
+    "${SRC_DIR}/input_devices/kmboxNetConnection.cpp"
+    "${SRC_DIR}/input_devices/kmbox_net/kmboxNet.cpp"
+    "${SRC_DIR}/input_devices/Makcu.cpp"
+    "${SRC_DIR}/input_devices/MouseInput.cpp"
+    "${SRC_DIR}/input_devices/mouse.cpp"
+    "${SRC_DIR}/input_devices/rzctl.cpp"
+    "${SRC_DIR}/input_devices/Teensy41RawHid.cpp"
+    "${SRC_DIR}/input_devices/Arduino.cpp"
+    "${SRC_DIR}/input_devices/RP2350.cpp"
+    "${SRC_DIR}/input_devices/trackerTarget.cpp"
     "${SRC_DIR}/nodes/node_graph.cpp"
     "${SRC_DIR}/mcp/workflow_host.cpp"
     "${SRC_DIR}/nodes/node_config_bridge.cpp"
@@ -339,11 +339,11 @@ add_library(serial_embedded STATIC
     "${SRC_DIR}/modules/serial/src/impl/list_ports/list_ports_win.cc"
 )
 
-Object_include_directories(serial_embedded PUBLIC "${SRC_DIR}/modules/serial/include")
-Object_link_libraries(serial_embedded PUBLIC setupapi)
+target_include_directories(serial_embedded PUBLIC "${SRC_DIR}/modules/serial/include")
+target_link_libraries(serial_embedded PUBLIC setupapi)
 
 if(MSVC)
-    set_Object_properties(serial_embedded PROPERTIES
+    set_target_properties(serial_embedded PROPERTIES
         MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
     )
 endif()
@@ -353,24 +353,24 @@ foreach(_mcp_configuration IN LISTS CMAKE_CONFIGURATION_TYPES)
     configure_file("${CMAKE_SOURCE_DIR}/tools/workflow_mcp.py" "${CMAKE_CURRENT_BINARY_DIR}/${_mcp_configuration}/workflow_mcp.py" COPYONLY)
 endforeach()
 
-set_Object_properties(ai PROPERTIES
+set_target_properties(ai PROPERTIES
     OUTPUT_NAME "ai"
 )
 
 if(MSVC)
-    set_Object_properties(ai PROPERTIES
+    set_target_properties(ai PROPERTIES
         MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
     )
 endif()
 
 if(vision_pipeline_USE_CUDA)
-    set_Object_properties(ai PROPERTIES
+    set_target_properties(ai PROPERTIES
         CUDA_STANDARD 17
         CUDA_STANDARD_REQUIRED ON
     )
 endif()
 
-Object_include_directories(ai PRIVATE
+target_include_directories(ai PRIVATE
     "${SRC_DIR}"
     "${SRC_DIR}/benchmarks"
     "${SRC_DIR}/capture"
@@ -380,7 +380,7 @@ Object_include_directories(ai PRIVATE
     "${SRC_DIR}/keyboard"
     "${SRC_DIR}/include"
     "${SRC_DIR}/mem"
-    "${SRC_DIR}/mouse"
+    "${SRC_DIR}/input_devices"
     "${SRC_DIR}/overlay"
     "${SRC_DIR}/scr"
     "${SRC_DIR}/modules/serial/include"
@@ -390,7 +390,7 @@ Object_include_directories(ai PRIVATE
     "${SRC_DIR}/modules/imgui-1.92.8/backends"
 )
 
-Object_compile_definitions(ai PRIVATE
+target_compile_definitions(ai PRIVATE
     UNICODE
     _UNICODE
     _CONSOLE
@@ -400,7 +400,7 @@ Object_compile_definitions(ai PRIVATE
 )
 
 if(MSVC)
-    Object_compile_options(ai PRIVATE
+    target_compile_options(ai PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:/W3>
         $<$<COMPILE_LANGUAGE:CXX>:/sdl>
         $<$<COMPILE_LANGUAGE:CXX>:/permissive->
@@ -409,8 +409,8 @@ if(MSVC)
 endif()
 
 if(vision_pipeline_USE_CUDA)
-    Object_compile_definitions(ai PRIVATE USE_CUDA)
-    Object_include_directories(ai PRIVATE
+    target_compile_definitions(ai PRIVATE USE_CUDA)
+    target_include_directories(ai PRIVATE
         "${SRC_DIR}/depth"
         "${SRC_DIR}/tensorrt"
     )
@@ -438,7 +438,7 @@ if(vision_pipeline_CPPWINRT_INCLUDE_DIR STREQUAL "")
 endif()
 vision_pipeline_require_file("${vision_pipeline_CPPWINRT_INCLUDE_DIR}/winrt/base.h" "C++/WinRT headers")
 
-Object_include_directories(ai PRIVATE
+target_include_directories(ai PRIVATE
     "${vision_pipeline_OPENCV_INCLUDE_DIR}"
     "${vision_pipeline_CPPWINRT_INCLUDE_DIR}"
     "${CMAKE_SOURCE_DIR}/vision_pipeline/modules/medius-capi/medius-capi-x86_64-pc-windows-msvc/include"
@@ -448,10 +448,10 @@ if(NOT vision_pipeline_USE_CUDA)
     vision_pipeline_require_file("${vision_pipeline_ONNXRUNTIME_DIR}/build/native/include/onnxruntime_cxx_api.h" "ONNX Runtime headers")
     vision_pipeline_require_file("${vision_pipeline_ONNXRUNTIME_DIR}/runtimes/win-x64/native/onnxruntime.lib" "ONNX Runtime import library")
     vision_pipeline_require_file("${vision_pipeline_DIRECTML_DIR}/bin/x64-win/DirectML.dll" "DirectML runtime DLL")
-    Object_include_directories(ai PRIVATE "${vision_pipeline_ONNXRUNTIME_DIR}/build/native/include")
+    target_include_directories(ai PRIVATE "${vision_pipeline_ONNXRUNTIME_DIR}/build/native/include")
 endif()
 
-Object_link_libraries(ai PRIVATE
+target_link_libraries(ai PRIVATE
     serial_embedded
     "${vision_pipeline_OPENCV_LIBRARY}"
     "${CMAKE_SOURCE_DIR}/vision_pipeline/modules/medius-capi/medius-capi-x86_64-pc-windows-msvc/lib/medius_capi.dll.lib"
@@ -465,7 +465,7 @@ Object_link_libraries(ai PRIVATE
 )
 
 if(NOT vision_pipeline_USE_CUDA)
-    Object_link_libraries(ai PRIVATE
+    target_link_libraries(ai PRIVATE
         "${vision_pipeline_ONNXRUNTIME_DIR}/runtimes/win-x64/native/onnxruntime.lib"
     )
 endif()
@@ -473,12 +473,12 @@ endif()
 if(NOT vision_pipeline_USE_CUDA AND
    EXISTS "${vision_pipeline_DIRECTML_DIR}/include/DirectML.h" AND
    EXISTS "${vision_pipeline_DIRECTML_DIR}/bin/x64-win/DirectML.lib")
-    Object_include_directories(ai PRIVATE "${vision_pipeline_DIRECTML_DIR}/include")
-    Object_link_libraries(ai PRIVATE
+    target_include_directories(ai PRIVATE "${vision_pipeline_DIRECTML_DIR}/include")
+    target_link_libraries(ai PRIVATE
         d3d12
         "${vision_pipeline_DIRECTML_DIR}/bin/x64-win/DirectML.lib"
     )
-    Object_compile_definitions(ai PRIVATE vision_pipeline_HAS_DIRECTML_EX)
+    target_compile_definitions(ai PRIVATE vision_pipeline_HAS_DIRECTML_EX)
 endif()
 
 if(vision_pipeline_USE_CUDA)
@@ -488,9 +488,9 @@ if(vision_pipeline_USE_CUDA)
     vision_pipeline_require_file("${vision_pipeline_TENSORRT_ROOT}/lib/nvinfer_10.lib" "TensorRT nvinfer_10.lib")
     vision_pipeline_require_file("${vision_pipeline_TENSORRT_ROOT}/lib/nvonnxparser_10.lib" "TensorRT nvonnxparser_10.lib")
 
-    Object_include_directories(ai PRIVATE "${vision_pipeline_TENSORRT_ROOT}/include")
-    Object_link_directories(ai PRIVATE "${vision_pipeline_TENSORRT_ROOT}/lib")
-    Object_link_libraries(ai PRIVATE
+    target_include_directories(ai PRIVATE "${vision_pipeline_TENSORRT_ROOT}/include")
+    target_link_directories(ai PRIVATE "${vision_pipeline_TENSORRT_ROOT}/lib")
+    target_link_libraries(ai PRIVATE
         CUDA::cuda_driver
         CUDA::cudart
         nvinfer_10
@@ -498,7 +498,7 @@ if(vision_pipeline_USE_CUDA)
     )
 
     if(EXISTS "${vision_pipeline_CUDNN_ROOT}/include/13.1/cudnn.h")
-        Object_include_directories(ai PRIVATE "${vision_pipeline_CUDNN_ROOT}/include/13.1")
+        target_include_directories(ai PRIVATE "${vision_pipeline_CUDNN_ROOT}/include/13.1")
     endif()
 endif()
 
@@ -580,18 +580,18 @@ if(BUILD_TESTING)
         add_test(NAME workflow_mcp_protocol_regressions COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/workflow_mcp_tests.py")
     endif()
     add_executable(overlay_window_geometry_tests "${CMAKE_SOURCE_DIR}/tests/overlay_window_geometry_tests.cpp")
-    Object_include_directories(overlay_window_geometry_tests PRIVATE "${SRC_DIR}")
+    target_include_directories(overlay_window_geometry_tests PRIVATE "${SRC_DIR}")
     if(MSVC)
-        set_Object_properties(overlay_window_geometry_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        Object_compile_options(overlay_window_geometry_tests PRIVATE /W3 /permissive- /EHsc)
+        set_target_properties(overlay_window_geometry_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(overlay_window_geometry_tests PRIVATE /W3 /permissive- /EHsc)
     endif()
     add_test(NAME overlay_window_geometry_regressions COMMAND overlay_window_geometry_tests)
-    # Exercise the real worker and control loop against fake input. This Object
+    # Exercise the real worker and control loop against fake input. This target
     # is backend independent and does not initialize CUDA, ORT or capture.
     add_executable(input_runtime_tests
         "${CMAKE_SOURCE_DIR}/tests/input_runtime_tests.cpp"
-        "${SRC_DIR}/mouse/mouse.cpp"
-        "${SRC_DIR}/mouse/vision_pipelineObject.cpp"
+        "${SRC_DIR}/input_devices/mouse.cpp"
+        "${SRC_DIR}/input_devices/trackerTarget.cpp"
         "${SRC_DIR}/runtime/mouse_thread_loop.cpp"
         "${SRC_DIR}/config/config.cpp"
         "${SRC_DIR}/detector/detection_buffer.cpp"
@@ -600,21 +600,21 @@ if(BUILD_TESTING)
         "${SRC_DIR}/keyboard/keycodes.cpp"
         "${SRC_DIR}/keyboard/graph_key_state.cpp"
     )
-    Object_include_directories(input_runtime_tests PRIVATE
+    target_include_directories(input_runtime_tests PRIVATE
         "${SRC_DIR}"
         "${SRC_DIR}/capture"
         "${SRC_DIR}/config"
         "${SRC_DIR}/detector"
         "${SRC_DIR}/include"
-        "${SRC_DIR}/mouse"
+        "${SRC_DIR}/input_devices"
         "${vision_pipeline_OPENCV_INCLUDE_DIR}"
     )
-    Object_compile_definitions(input_runtime_tests PRIVATE UNICODE _UNICODE _CONSOLE)
-    Object_link_libraries(input_runtime_tests PRIVATE "${vision_pipeline_OPENCV_LIBRARY}")
+    target_compile_definitions(input_runtime_tests PRIVATE UNICODE _UNICODE _CONSOLE)
+    target_link_libraries(input_runtime_tests PRIVATE "${vision_pipeline_OPENCV_LIBRARY}")
     if(MSVC)
-        set_Object_properties(input_runtime_tests PROPERTIES
+        set_target_properties(input_runtime_tests PROPERTIES
             MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        Object_compile_options(input_runtime_tests PRIVATE /W3 /sdl /permissive- /EHsc)
+        target_compile_options(input_runtime_tests PRIVATE /W3 /sdl /permissive- /EHsc)
     endif()
     # Both executables use the same runtime directory. Let ai stage its DLLs
     # first instead of concurrently copying the same OpenCV DLL twice.
@@ -624,10 +624,10 @@ if(BUILD_TESTING)
     add_executable(node_graph_tests
         "${CMAKE_SOURCE_DIR}/tests/node_graph_tests.cpp"
         "${SRC_DIR}/nodes/node_graph.cpp")
-    Object_include_directories(node_graph_tests PRIVATE "${SRC_DIR}")
+    target_include_directories(node_graph_tests PRIVATE "${SRC_DIR}")
     if(MSVC)
-        set_Object_properties(node_graph_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        Object_compile_options(node_graph_tests PRIVATE /W3 /permissive- /EHsc)
+        set_target_properties(node_graph_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(node_graph_tests PRIVATE /W3 /permissive- /EHsc)
     endif()
     add_test(NAME node_graph_regressions COMMAND node_graph_tests)
     add_executable(node_config_bridge_tests
@@ -635,10 +635,10 @@ if(BUILD_TESTING)
         "${SRC_DIR}/nodes/node_graph.cpp"
         "${SRC_DIR}/nodes/node_config_bridge.cpp"
         "${SRC_DIR}/keyboard/keycodes.cpp")
-    Object_include_directories(node_config_bridge_tests PRIVATE "${SRC_DIR}" "${SRC_DIR}/config")
+    target_include_directories(node_config_bridge_tests PRIVATE "${SRC_DIR}" "${SRC_DIR}/config")
     if(MSVC)
-        set_Object_properties(node_config_bridge_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        Object_compile_options(node_config_bridge_tests PRIVATE /W3 /permissive- /EHsc)
+        set_target_properties(node_config_bridge_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(node_config_bridge_tests PRIVATE /W3 /permissive- /EHsc)
     endif()
     add_test(NAME node_config_migration COMMAND node_config_bridge_tests)
     add_executable(vision_outputs_tests
@@ -647,14 +647,14 @@ if(BUILD_TESTING)
         "${SRC_DIR}/nodes/vision_outputs.cpp"
         "${SRC_DIR}/nodes/node_graph.cpp"
         "${SRC_DIR}/scr/data_collector.cpp")
-    Object_include_directories(vision_outputs_tests PRIVATE
+    target_include_directories(vision_outputs_tests PRIVATE
         "${SRC_DIR}" "${SRC_DIR}/capture" "${SRC_DIR}/config"
-        "${SRC_DIR}/include" "${SRC_DIR}/detector" "${SRC_DIR}/mouse" "${vision_pipeline_OPENCV_INCLUDE_DIR}")
-    Object_link_libraries(vision_outputs_tests PRIVATE "${vision_pipeline_OPENCV_LIBRARY}")
-    Object_compile_definitions(vision_outputs_tests PRIVATE UNICODE _UNICODE _CONSOLE NOMINMAX)
+        "${SRC_DIR}/include" "${SRC_DIR}/detector" "${SRC_DIR}/input_devices" "${vision_pipeline_OPENCV_INCLUDE_DIR}")
+    target_link_libraries(vision_outputs_tests PRIVATE "${vision_pipeline_OPENCV_LIBRARY}")
+    target_compile_definitions(vision_outputs_tests PRIVATE UNICODE _UNICODE _CONSOLE NOMINMAX)
     if(MSVC)
-        set_Object_properties(vision_outputs_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        Object_compile_options(vision_outputs_tests PRIVATE /W3 /permissive- /EHsc)
+        set_target_properties(vision_outputs_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(vision_outputs_tests PRIVATE /W3 /permissive- /EHsc)
     endif()
     add_dependencies(vision_outputs_tests ai)
     add_test(NAME vision_outputs_regressions COMMAND vision_outputs_tests)
@@ -673,7 +673,7 @@ if(BUILD_TESTING)
         "${SRC_DIR}/imgui/imgui_tables.cpp"
         "${SRC_DIR}/imgui/imgui_impl_dx11.cpp"
         "${SRC_DIR}/imgui/imgui_widgets.cpp")
-    Object_link_libraries(node_editor_input_tests PRIVATE d3d11 dxgi WindowsApp)
+    target_link_libraries(node_editor_input_tests PRIVATE d3d11 dxgi WindowsApp)
     set(_node_benchmark_commit "unknown")
     set(_node_benchmark_dirty "unknown")
     find_package(Git QUIET)
@@ -688,16 +688,16 @@ if(BUILD_TESTING)
             set(_node_benchmark_dirty "false")
         endif()
     endif()
-    Object_compile_definitions(node_editor_input_tests PRIVATE
+    target_compile_definitions(node_editor_input_tests PRIVATE
         NODE_BENCHMARK_COMMIT="${_node_benchmark_commit}" NODE_BENCHMARK_DIRTY="${_node_benchmark_dirty}"
         NODE_BENCHMARK_BACKEND="$<IF:$<BOOL:${vision_pipeline_USE_CUDA}>,cuda,dml>")
-    Object_include_directories(node_editor_input_tests PRIVATE
+    target_include_directories(node_editor_input_tests PRIVATE
         "${SRC_DIR}" "${SRC_DIR}/config" "${SRC_DIR}/keyboard"
         "${SRC_DIR}/imgui" "${vision_pipeline_OPENCV_INCLUDE_DIR}" "${vision_pipeline_CPPWINRT_INCLUDE_DIR}")
-    Object_compile_definitions(node_editor_input_tests PRIVATE UNICODE _UNICODE _CONSOLE NOMINMAX)
+    target_compile_definitions(node_editor_input_tests PRIVATE UNICODE _UNICODE _CONSOLE NOMINMAX)
     if(MSVC)
-        set_Object_properties(node_editor_input_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        Object_compile_options(node_editor_input_tests PRIVATE /W3 /permissive- /EHsc)
+        set_target_properties(node_editor_input_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(node_editor_input_tests PRIVATE /W3 /permissive- /EHsc)
     endif()
     add_test(NAME node_editor_input_regressions COMMAND node_editor_input_tests)
     set_tests_properties(node_editor_input_regressions PROPERTIES TIMEOUT 30)
