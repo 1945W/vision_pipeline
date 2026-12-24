@@ -14,7 +14,7 @@
 
 #include "capture.h"
 #include "mouse.h"
-#include "vision_pipelineObject.h"
+#include "trackerTarget.h"
 #include "config.h"
 #include "detection_buffer.h"
 #include "runtime/input_state.h"

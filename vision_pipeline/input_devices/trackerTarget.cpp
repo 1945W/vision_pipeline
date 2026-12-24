@@ -13,7 +13,7 @@
 #include <mutex>
 #include <opencv2/opencv.hpp>
 
-#include "vision_pipelineObject.h"
+#include "trackerTarget.h"
 
 vision_pipelineObject::vision_pipelineObject()
     : x(0), y(0), w(0), h(0), classId(0), pivotX(0.0), pivotY(0.0)

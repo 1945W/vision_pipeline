@@ -5,7 +5,7 @@
 #include <thread>
 #include <vector>
 
-#include "vision_pipelineObject.h"
+#include "trackerTarget.h"
 
 class MouseThread;
 class Game_overlay;
