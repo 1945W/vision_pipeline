@@ -144,7 +144,7 @@ bool Config::loadConfig(const std::string& filename)
 
         // makcu
         makcu_baudrate = 115200;
-        makcu_port = "COM0";
+        makcu_port = "COM3";
         makcu_enable_keys = false;
         makcu_firmware = "Medius";
 
@@ -470,7 +470,7 @@ bool Config::loadConfig(const std::string& filename)
 
     // makcu
     makcu_baudrate = get_long("makcu_baudrate", 115200);
-    makcu_port = get_string("makcu_port", "COM0");
+    makcu_port = get_string("makcu_port", "COM3");
     makcu_enable_keys = get_bool("makcu_enable_keys", false);
     makcu_firmware = get_string("makcu_firmware", "Medius");
 
