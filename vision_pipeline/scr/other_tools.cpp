@@ -354,7 +354,7 @@ double GetDisplayConfigRefreshRateForDevice(const wchar_t* gdiDeviceName)
                 continue;
 
             const double refreshHz =
-                RefreshRateFromRational(targetMode.targetVideoSignalInfo.vSyncFreq);
+                RefreshRateFromRational(targetMode.targetMode.targetVideoSignalInfo.vSyncFreq);
             if (refreshHz > 0.0)
                 return refreshHz;
         }
