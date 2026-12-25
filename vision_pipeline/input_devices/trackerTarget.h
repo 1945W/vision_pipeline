@@ -29,6 +29,9 @@ struct ObjectSelectionSettings
     double bodyOffset = 0.15;
     double headOffset = 0.05;
     int maxMissedFrames = 6;
+    double trackingSmoothing = 0.0;
+    double targetDeadzone = 0.0;
+    int targetSwitchDelayMs = 150;
 };
 
 vision_pipelineObject* sortObjects(
@@ -99,6 +102,7 @@ private:
         double pivotX = 0.0;
         double pivotY = 0.0;
         std::chrono::steady_clock::time_point lastUpdate;
+        std::chrono::steady_clock::time_point lastObservedAt;
     };
 
     struct DetectionCandidate
@@ -120,8 +124,13 @@ private:
     int nextId_ = 1;
     int lockedTrackId_ = -1;
     int maxMissedFrames_ = 6;
+    int targetSwitchDelayMs_ = 150;
     double frameDtMeanSec_ = 1.0 / 60.0;
     std::chrono::steady_clock::time_point lastTrackerFrameTime_{};
+    std::chrono::steady_clock::time_point invalidLockSince_{};
+    bool invalidLockTiming_ = false;
+    std::chrono::steady_clock::time_point pendingSwitchSince_{};
+    int pendingSwitchTrackId_ = -1;
 };
 
 #endif // vision_pipelineObject_H

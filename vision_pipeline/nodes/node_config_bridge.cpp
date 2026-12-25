@@ -164,6 +164,12 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                 set("class_player", config.class_player); set("class_head", config.class_head);
                 set("disable_PrimaryTarget", config.disable_PrimaryTarget);
                 set("body_y_offset", config.body_y_offset); set("head_y_offset", config.head_y_offset);
+                if (legacy || seedDefaults)
+                {
+                    set("tracking_smoothing", config.tracking_smoothing);
+                    set("target_deadzone", config.target_deadzone);
+                    set("target_switch_delay_ms", config.target_switch_delay_ms);
+                }
                 set("legacy_offsets", legacy && node.kind == NodeKind::Object);
                 set("legacy_camera_compensation", legacy && node.kind == NodeKind::Object);
                 if (legacy && node.kind == NodeKind::Object && node.value == 0) node.value = config.tracker_enabled ? 2 : 1;

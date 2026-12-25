@@ -102,6 +102,9 @@ See [FFmpeg sender examples](guides/udp-capture.md) and [Circle FOV setup](guide
 | `kalman_compensate_detection_delay` | `true` | Compensates for capture/inference delay. |
 | `kalman_additional_prediction_ms` | `0.0` | Extra prediction time in milliseconds. |
 | `kalman_reset_timeout_sec` | `0.5` | Resets tracking after this long without detections. |
+| `tracking_smoothing` | `0.0` | Tracking output damping, clamped to `0..20`. |
+| `target_deadzone` | `0.0` | Suppress corrections within this many pixels of the capture center, clamped to `0..20`. |
+| `target_switch_delay_ms` | `150` | Delay before releasing a missing target or switching to a closer target, clamped to `0..5000`. |
 | `snapRadius` | `1.5` | Close Object snap radius. |
 | `nearRadius` | `25.0` | Radius where near-Object behavior starts. |
 | `speedCurveExponent` | `3.0` | Curve shape for speed scaling. |
@@ -252,6 +255,7 @@ CUDA capture can still create CPU copies when preview, debugging, data collectio
 | `enable_arrows_settings` | `false` | Enables arrow-key settings behavior. |
 
 Use `None` to disable a button where supported.
+The built-in `F` hotkey toggles the settings overlay independently of `button_open_overlay`.
 
 ## Overlay
 

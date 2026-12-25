@@ -6,6 +6,7 @@
 #include <sstream>
 #include <iomanip>
 #include <string>
+#include <cmath>
 #include <filesystem>
 #include <unordered_map>
 #include <algorithm>
@@ -75,6 +76,9 @@ bool Config::loadConfig(const std::string& filename)
         head_y_offset = 0.05f;
         auto_tracking = false;
         tracker_enabled = true;
+        tracking_smoothing = 0.0f;
+        target_deadzone = 0.0f;
+        target_switch_delay_ms = 150;
 
         // Mouse
         fovX = 106;
@@ -401,6 +405,13 @@ bool Config::loadConfig(const std::string& filename)
     head_y_offset = (float)get_double("head_y_offset", 0.05);
     auto_tracking = get_bool("auto_tracking", false);
     tracker_enabled = get_bool("tracker_enabled", true);
+    tracking_smoothing = static_cast<float>(get_double("tracking_smoothing", 0.0));
+    target_deadzone = static_cast<float>(get_double("target_deadzone", 0.0));
+    if (!std::isfinite(tracking_smoothing)) tracking_smoothing = 0.0f;
+    if (!std::isfinite(target_deadzone)) target_deadzone = 0.0f;
+    tracking_smoothing = std::clamp(tracking_smoothing, 0.0f, 20.0f);
+    target_deadzone = std::clamp(target_deadzone, 0.0f, 20.0f);
+    target_switch_delay_ms = std::clamp(get_long("target_switch_delay_ms", 150), 0, 5000);
 
     // Mouse
     fovX = get_long("fovX", 106);
@@ -687,7 +698,10 @@ bool Config::saveConfig(const std::string& filename)
         << "body_y_offset = " << body_y_offset << "\n"
         << "head_y_offset = " << head_y_offset << "\n"
         << "auto_tracking = " << (auto_tracking ? "true" : "false") << "\n"
-        << "tracker_enabled = " << (tracker_enabled ? "true" : "false") << "\n\n";
+        << "tracker_enabled = " << (tracker_enabled ? "true" : "false") << "\n"
+        << "tracking_smoothing = " << std::clamp(std::isfinite(tracking_smoothing) ? tracking_smoothing : 0.0f, 0.0f, 20.0f) << "\n"
+        << "target_deadzone = " << std::clamp(std::isfinite(target_deadzone) ? target_deadzone : 0.0f, 0.0f, 20.0f) << "\n"
+        << "target_switch_delay_ms = " << std::clamp(target_switch_delay_ms, 0, 5000) << "\n\n";
 
     // Mouse
     file << "# Mouse move\n"
@@ -957,6 +971,7 @@ bool Config::reloadApplicationSettings(const std::string& filename)
     COPY(kmbox_net_ip);COPY(kmbox_net_port);COPY(kmbox_net_uuid);COPY(kmbox_a_pidvid);
     COPY(makcu_baudrate);COPY(makcu_port);COPY(makcu_enable_keys);COPY(makcu_firmware);
     COPY(button_Objecting);COPY(button_Trigger);COPY(button_zoom);COPY(button_exit);COPY(button_pause);COPY(button_reload_config);COPY(button_open_overlay);COPY(enable_arrows_settings);
+    COPY(tracking_smoothing);COPY(target_deadzone);COPY(target_switch_delay_ms);
     COPY(overlay_opacity);COPY(overlay_ui_scale);COPY(overlay_sidebar_collapsed);COPY(overlay_exclude_from_capture);COPY(local_mcp_enabled);
     COPY(overlay_x);COPY(overlay_y);COPY(overlay_width);COPY(overlay_height);
     COPY(cpuCoreReserveCount);COPY(systemMemoryReserveMB);COPY(verbose);

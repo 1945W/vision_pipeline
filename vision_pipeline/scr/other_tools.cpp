@@ -462,5 +462,6 @@ void welcome_message()
     config.joinStrings(config.button_pause) << " -> Pause trackinging\n" <<
     config.joinStrings(config.button_reload_config) << " -> Reload settings and graphs\n" <<
     config.joinStrings(config.button_open_overlay) << " -> Overlay (OPTIONS)" <<
+    "\nF -> Toggle Settings Overlay" <<
     std::endl;
 }

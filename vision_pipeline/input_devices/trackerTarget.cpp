@@ -241,7 +241,7 @@ void MultiObjectTracker::pruneDeadTracks()
 {
     tracks_.erase(
         std::remove_if(tracks_.begin(), tracks_.end(), [&](const TrackState& t) {
-            return t.missed > allowedMissedFrames(t);
+            return t.id != lockedTrackId_ && t.missed > allowedMissedFrames(t);
             }),
         tracks_.end());
 }
@@ -260,7 +260,9 @@ int MultiObjectTracker::chooseBestTrack(int screenWidth, int screenHeight) const
     for (size_t i = 0; i < tracks_.size(); ++i)
     {
         const auto& t = tracks_[i];
-        if (t.missed > allowedMissedFrames(t))
+        if (!t.observedThisFrame || t.missed > allowedMissedFrames(t) ||
+            t.pivotX < 0.0 || t.pivotX > screenWidth ||
+            t.pivotY < 0.0 || t.pivotY > screenHeight)
             continue;
 
         const double dx = t.pivotX - cx;
@@ -287,6 +289,10 @@ void MultiObjectTracker::reset()
     lockedTrackId_ = -1;
     frameDtMeanSec_ = 1.0 / 60.0;
     lastTrackerFrameTime_ = {};
+    invalidLockSince_ = {};
+    invalidLockTiming_ = false;
+    pendingSwitchSince_ = {};
+    pendingSwitchTrackId_ = -1;
 }
 
 void MultiObjectTracker::update(
@@ -301,6 +307,7 @@ void MultiObjectTracker::update(
     std::chrono::steady_clock::time_point observationTime)
 {
     maxMissedFrames_ = std::clamp(settings.maxMissedFrames,0,120);
+    targetSwitchDelayMs_ = std::clamp(settings.targetSwitchDelayMs, 0, 5000);
     auto now = (observationTime.time_since_epoch().count() != 0)
         ? observationTime
         : std::chrono::steady_clock::now();
@@ -451,6 +458,7 @@ void MultiObjectTracker::update(
 
     std::vector<int> detAssigned(dets.size(), -1);
     std::vector<int> trackAssigned(tracks_.size(), -1);
+    bool lockedGapExpired = false;
     constexpr double kUnassignedCost = 2.0;
     constexpr double kInvalidCost = 1000000.0;
 
@@ -556,6 +564,9 @@ void MultiObjectTracker::update(
 
         if (di >= 0)
         {
+            if (t.id == lockedTrackId_ && t.hits > 0 &&
+                now - t.lastObservedAt > std::chrono::milliseconds(targetSwitchDelayMs_))
+                lockedGapExpired = true;
             const auto& d = dets[di];
             const double dt = std::clamp(
                 std::chrono::duration<double>(now - t.lastUpdate).count(),
@@ -591,6 +602,7 @@ void MultiObjectTracker::update(
             t.missed = 0;
             t.observedThisFrame = true;
             t.lastUpdate = now;
+            t.lastObservedAt = now;
         }
         else
         {
@@ -627,19 +639,103 @@ void MultiObjectTracker::update(
         t.pivotX = d.pivotX;
         t.pivotY = d.pivotY;
         t.lastUpdate = now;
+        t.lastObservedAt = now;
         tracks_.push_back(t);
     }
 
     pruneDeadTracks();
 
-    if (findTrackIndexById(lockedTrackId_) < 0)
+    if (keepCurrentLock && lockedGapExpired)
+    {
         lockedTrackId_ = -1;
+        invalidLockTiming_ = false;
+        pendingSwitchSince_ = {};
+        pendingSwitchTrackId_ = -1;
+    }
 
     if (!keepCurrentLock)
     {
         const int bestIdx = chooseBestTrack(screenWidth, screenHeight);
         lockedTrackId_ = (bestIdx >= 0) ? tracks_[bestIdx].id : -1;
+        invalidLockSince_ = {};
+        invalidLockTiming_ = false;
+        pendingSwitchSince_ = {};
+        pendingSwitchTrackId_ = -1;
         return;
+    }
+
+    int lockedIdx = findTrackIndexById(lockedTrackId_);
+    if (lockedTrackId_ != -1 && lockedIdx < 0)
+    {
+        lockedTrackId_ = -1;
+        invalidLockTiming_ = false;
+        pendingSwitchSince_ = {};
+        pendingSwitchTrackId_ = -1;
+    }
+    if (lockedIdx >= 0)
+    {
+        const auto& locked = tracks_[lockedIdx];
+        const bool lockedInBounds = locked.pivotX >= 0.0 && locked.pivotX <= screenWidth &&
+            locked.pivotY >= 0.0 && locked.pivotY <= screenHeight;
+        if (locked.observedThisFrame && lockedInBounds)
+            invalidLockTiming_ = false;
+        else if (!invalidLockTiming_)
+        {
+            invalidLockSince_ = now;
+            invalidLockTiming_ = true;
+        }
+
+        const double lockedDistance = std::hypot(
+            locked.pivotX - screenWidth * 0.5, locked.pivotY - screenHeight * 0.5);
+        int closerTrackId = -1;
+        double closerDistance = lockedDistance;
+        for (const auto& candidate : tracks_)
+        {
+            if (candidate.id == lockedTrackId_ || !candidate.observedThisFrame ||
+                candidate.pivotX < 0.0 || candidate.pivotX > screenWidth ||
+                candidate.pivotY < 0.0 || candidate.pivotY > screenHeight)
+                continue;
+            const double distance = std::hypot(
+                candidate.pivotX - screenWidth * 0.5, candidate.pivotY - screenHeight * 0.5);
+            if (distance < closerDistance)
+            {
+                closerDistance = distance;
+                closerTrackId = candidate.id;
+            }
+        }
+
+        if (closerTrackId < 0)
+        {
+            pendingSwitchSince_ = {};
+            pendingSwitchTrackId_ = -1;
+        }
+        else if (pendingSwitchTrackId_ != closerTrackId)
+        {
+            pendingSwitchTrackId_ = closerTrackId;
+            pendingSwitchSince_ = now;
+            if (targetSwitchDelayMs_ == 0)
+            {
+                lockedTrackId_ = closerTrackId;
+                invalidLockTiming_ = false;
+                pendingSwitchSince_ = {};
+                pendingSwitchTrackId_ = -1;
+            }
+        }
+        else if (now - pendingSwitchSince_ >= std::chrono::milliseconds(targetSwitchDelayMs_))
+        {
+            lockedTrackId_ = closerTrackId;
+            invalidLockTiming_ = false;
+            pendingSwitchSince_ = {};
+            pendingSwitchTrackId_ = -1;
+        }
+
+        if (invalidLockTiming_&&now-invalidLockSince_>=std::chrono::milliseconds(targetSwitchDelayMs_))
+        {
+            lockedTrackId_ = -1;
+            invalidLockTiming_ = false;
+            pendingSwitchSince_ = {};
+            pendingSwitchTrackId_ = -1;
+        }
     }
 
     if (lockedTrackId_ == -1)
