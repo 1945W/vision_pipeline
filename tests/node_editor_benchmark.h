@@ -16,7 +16,7 @@ struct EditorBenchmarkGpu
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11Texture2D> texture;
-    ComPtr<ID3D11RenderObjectView> Object;
+    ComPtr<ID3D11RenderTargetView> Object;
     ComPtr<ID3D11Query> disjoint, begin, end;
     std::string adapter;
 
@@ -35,17 +35,17 @@ struct EditorBenchmarkGpu
     }
     void resize(int width,int height)
     {
-        context->OMSetRenderObjects(0,nullptr,nullptr);Object.Reset();texture.Reset();
+        context->OMSetRenderTargets(0,nullptr,nullptr);Object.Reset();texture.Reset();
         D3D11_TEXTURE2D_DESC desc{};desc.Width=width;desc.Height=height;desc.MipLevels=desc.ArraySize=1;
-        desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_RENDER_Object;
-        require(SUCCEEDED(device->CreateTexture2D(&desc,nullptr,&texture))&&SUCCEEDED(device->CreateRenderObjectView(texture.Get(),nullptr,&Object)),"Offscreen benchmark Object could not be created");
+        desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+        require(SUCCEEDED(device->CreateTexture2D(&desc,nullptr,&texture))&&SUCCEEDED(device->CreateRenderTargetView(texture.Get(),nullptr,&Object)),"Offscreen benchmark Object could not be created");
     }
     std::pair<double,double> render()
     {
         const auto cpuBegin=std::chrono::steady_clock::now();
         context->Begin(disjoint.Get());context->End(begin.Get());
-        ID3D11RenderObjectView* view=Object.Get();context->OMSetRenderObjects(1,&view,nullptr);
-        const float clear[]={0,0,0,0};context->ClearRenderObjectView(view,clear);
+        ID3D11RenderTargetView* view=Object.Get();context->OMSetRenderTargets(1,&view,nullptr);
+        const float clear[]={0,0,0,0};context->ClearRenderTargetView(view,clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         context->End(end.Get());context->End(disjoint.Get());context->Flush();
         const double cpu=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-cpuBegin).count();

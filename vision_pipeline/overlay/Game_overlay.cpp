@@ -488,7 +488,7 @@ bool Game_overlay::Impl::CreateWindowAndDevices()
     scd.Height = winH;
     scd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     scd.SampleDesc.Count = 1;
-    scd.BufferUsage = DXGI_USAGE_RENDER_Object_OUTPUT;
+    scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     scd.BufferCount = 2;
     scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     scd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
@@ -597,7 +597,7 @@ HRESULT Game_overlay::Impl::CreateObjects()
 
     D2D1_BITMAP_PROPERTIES1 props =
         D2D1::BitmapProperties1(
-            D2D1_BITMAP_OPTIONS_Object |
+            D2D1_BITMAP_OPTIONS_TARGET |
             D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
             D2D1::PixelFormat(
                 DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -609,14 +609,14 @@ HRESULT Game_overlay::Impl::CreateObjects()
         surf.Get(), &props, &d2dObject)))
         return E_FAIL;
 
-    d2dCtx->SetObject(d2dObject.Get());
+    d2dCtx->SetTarget(d2dObject.Get());
 
     return S_OK;
 }
 
 void Game_overlay::Impl::ReleaseObjects()
 {
-    if (d2dCtx) d2dCtx->SetObject(nullptr);
+    if (d2dCtx) d2dCtx->SetTarget(nullptr);
     d2dObject.Reset();
     rtv.Reset();
 }
