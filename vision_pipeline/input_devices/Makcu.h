@@ -7,7 +7,17 @@
 #include <mutex>
 #include <memory>
 #include "../modules/makcu/include/makcu.h"
+
+#if defined(interface)
+#pragma push_macro("interface")
+#undef interface
+#define MAKCU_RESTORES_INTERFACE_MACRO
+#endif
 #include "../modules/medius-capi/medius-capi-x86_64-pc-windows-msvc/include/medius.h"
+#if defined(MAKCU_RESTORES_INTERFACE_MACRO)
+#pragma pop_macro("interface")
+#undef MAKCU_RESTORES_INTERFACE_MACRO
+#endif
 
 class MakcuConnection
 {
