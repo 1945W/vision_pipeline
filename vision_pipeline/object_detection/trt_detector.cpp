@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cctype>
 #include <filesystem>
+#include "path_utf8.h"
 #include <limits>
 #include <numeric>
 #include <vector>
@@ -510,7 +511,7 @@ size_t TrtDetector::getElementSize(nvinfer1::DataType dtype)
 void TrtDetector::loadEngine(const std::string& modelFile)
 {
     std::lock_guard<std::recursive_mutex> buildLock(gTrtBuildMutex);
-    const auto path=std::filesystem::u8path(modelFile);
+    const auto path=vision_pipeline::utf8Path(modelFile);
     auto extension=path.extension().string();
     std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char value){return static_cast<char>(std::tolower(value));});
     if(extension==".engine")

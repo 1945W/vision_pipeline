@@ -16,7 +16,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -403,8 +403,6 @@ target_compile_definitions(ai PRIVATE
     _UNICODE
     _CONSOLE
     NOMINMAX
-    # C++/WinRT still includes the experimental coroutine header in C++17 mode.
-    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
 )
 
 if(MSVC)
@@ -643,7 +641,7 @@ if(BUILD_TESTING)
     target_include_directories(node_graph_tests PRIVATE "${SRC_DIR}")
     if(MSVC)
         set_target_properties(node_graph_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        target_compile_options(node_graph_tests PRIVATE /W3 /permissive- /EHsc)
+        target_compile_options(node_graph_tests PRIVATE /W3 /permissive- /EHsc /utf-8)
     endif()
     add_test(NAME node_graph_regressions COMMAND node_graph_tests)
     add_executable(node_config_bridge_tests
@@ -654,7 +652,7 @@ if(BUILD_TESTING)
     target_include_directories(node_config_bridge_tests PRIVATE "${SRC_DIR}" "${SRC_DIR}/config")
     if(MSVC)
         set_target_properties(node_config_bridge_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        target_compile_options(node_config_bridge_tests PRIVATE /W3 /permissive- /EHsc)
+        target_compile_options(node_config_bridge_tests PRIVATE /W3 /permissive- /EHsc /utf-8)
     endif()
     add_test(NAME node_config_migration COMMAND node_config_bridge_tests)
     add_executable(vision_outputs_tests
@@ -713,7 +711,7 @@ if(BUILD_TESTING)
     target_compile_definitions(node_editor_input_tests PRIVATE UNICODE _UNICODE _CONSOLE NOMINMAX)
     if(MSVC)
         set_target_properties(node_editor_input_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        target_compile_options(node_editor_input_tests PRIVATE /W3 /permissive- /EHsc)
+        target_compile_options(node_editor_input_tests PRIVATE /W3 /permissive- /EHsc /utf-8)
     endif()
     add_test(NAME node_editor_input_regressions COMMAND node_editor_input_tests)
     set_tests_properties(node_editor_input_regressions PROPERTIES TIMEOUT 30)

@@ -12,6 +12,7 @@
 #include "keyboard/graph_key_state.h"
 #include "detection_buffer.h"
 #include "config.h"
+#include "path_utf8.h"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -86,10 +87,10 @@ cv::Mat sourceImage(const NodeGraph::FrameStream& frame)
 }
 std::string resolveModelPath(const NodeGraph::Node& node)
 {
-    const auto model=std::filesystem::u8path(text(node,"model_path"));
+    const auto model=vision_pipeline::utf8Path(text(node,"model_path"));
     if(model.empty())return {};
-    if(model.is_absolute()||std::filesystem::exists(model))return model.u8string();
-    return (std::filesystem::path("models")/model).u8string();
+    if(model.is_absolute()||std::filesystem::exists(model))return vision_pipeline::utf8String(model);
+    return vision_pipeline::utf8String(std::filesystem::path("models")/model);
 }
 void reportError(int nodeKey,const std::string& error){errors[nodeKey]=error;}
 std::string nodeError(int nodeKey){const auto found=errors.find(nodeKey);return found==errors.end()?std::string{}:found->second;}

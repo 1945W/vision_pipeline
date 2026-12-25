@@ -2036,10 +2036,10 @@ Service::Service()
     std::string error;
     publish(defaults(), error);
 }
-Workspace Service::workspace() const { return std::atomic_load(&program_)->workspace; }
+Workspace Service::workspace() const { return program_.load()->workspace; }
 Workspace Service::workspaceMetadata() const
 {
-    const auto program=std::atomic_load(&program_);Workspace result;result.graphs.clear();result.graphs.reserve(program->workspace.graphs.size());
+    const auto program=program_.load();Workspace result;result.graphs.clear();result.graphs.reserve(program->workspace.graphs.size());
     for(const auto& graph:program->workspace.graphs)
     {
         Graph page;page.kind=graph.kind;page.workflow=graph.workflow;page.workflowName=graph.workflowName;
@@ -2048,7 +2048,7 @@ Workspace Service::workspaceMetadata() const
     }
     return result;
 }
-std::uint64_t Service::revision() const { return std::atomic_load(&program_)->revision; }
+std::uint64_t Service::revision() const { return program_.load()->revision; }
 bool Service::publish(const Workspace& workspace, std::string& error)
 {
     auto next = std::make_shared<Program>();
@@ -2078,10 +2078,10 @@ bool Service::publish(const Workspace& workspace, std::string& error)
         if(calibrationIdentifier(node.node.kind)&&node.node.kind!=K::MouseProfile)
         {const auto source=calibrations.find(textParameter(node.node,"name"));if(source!=calibrations.end()){node.sharedGraph=source->second.first;node.sharedIndex=source->second.second;}}
     std::lock_guard<std::mutex> lock(publishMutex_);
-    auto previous = std::atomic_load(&program_);
+    auto previous = program_.load();
     next->revision = previous ? previous->revision + (sameExecution(previous->workspace,workspace) ? 0 : 1) : 1;
     const bool changed=!previous||next->revision!=previous->revision;
-    std::atomic_store(&program_, std::shared_ptr<const Program>(std::move(next)));
+    program_.store(std::shared_ptr<const Program>(std::move(next)));
     if(changed){std::lock_guard<std::mutex> telemetry(telemetryMutex_);configurationErrors_.clear();}
     return true;
 }
@@ -2096,7 +2096,7 @@ Actions Service::evaluateVision(const Context& context)
 }
 std::vector<Node> Service::providerNodes(NodeKind kind) const
 {
-    const auto program=std::atomic_load(&program_);std::vector<Node> nodes;const auto previews=previewNodes();
+    const auto program=program_.load();std::vector<Node> nodes;const auto previews=previewNodes();
     const bool sharedFrame=program->sharedFrame||(program->potentialFrame&&previews&&!previews->empty());
     for(std::size_t graph=0;graph<program->graphs.size();++graph)
     if(program->workspace.graphs[graph].active&&program->workspace.graphs[graph].enabled&&program->workspace.graphs[graph].kind==GraphKind::Vision)
@@ -2112,7 +2112,7 @@ std::vector<Node> Service::providerNodes(NodeKind kind) const
 }
 bool Service::hasDynamicProviders() const
 {
-    const auto program=std::atomic_load(&program_);
+    const auto program=program_.load();
     for(std::size_t graph=0;graph<program->graphs.size();++graph)
     if(program->workspace.graphs[graph].active&&program->workspace.graphs[graph].enabled&&program->workspace.graphs[graph].kind==GraphKind::Vision)
     for(const auto& entry:program->graphs[graph].nodes)
@@ -2129,7 +2129,7 @@ std::vector<Node> Service::evaluateConfiguration(const Context& context)
 Actions Service::evaluateDomain(const Context& context,bool vision,bool configurationOnly)
 {
     const auto now = std::chrono::steady_clock::now();
-    const auto program = std::atomic_load(&program_);
+    const auto program = program_.load();
     const auto previews=previewNodes();
     const bool sharedFrame=program->sharedFrame||(program->potentialFrame&&previews&&!previews->empty());
     const auto previewWanted=[&](int id){return previews&&std::binary_search(previews->begin(),previews->end(),id);};
@@ -2139,7 +2139,7 @@ Actions Service::evaluateDomain(const Context& context,bool vision,bool configur
     ++domain.eventTick;
     const bool monitorSignals = !configurationOnly&&(telemetryEnabled_.load(std::memory_order_relaxed)||
         now.time_since_epoch().count()<remoteTelemetryUntil_.load(std::memory_order_relaxed));
-    const auto configuration=context.useConfigurationSnapshot&&!configurationOnly&&vision?std::atomic_load(&configurationSnapshot_):nullptr;
+    const auto configuration=context.useConfigurationSnapshot&&!configurationOnly&&vision?configurationSnapshot_.load():nullptr;
     auto nextConfiguration=configurationOnly?std::make_shared<ConfigurationSnapshot>():nullptr;
     if(nextConfiguration)nextConfiguration->revision=program->revision;
     if(domain.revision!=program->revision)
@@ -3198,7 +3198,7 @@ Actions Service::evaluateDomain(const Context& context,bool vision,bool configur
     }
     if(configurationOnly)
     {
-        const auto previous=std::atomic_load(&configurationSnapshot_);bool captureChanged=!previous;
+        const auto previous=configurationSnapshot_.load();bool captureChanged=!previous;
         const auto sameSource=[](const Node& a,const Node& b){
             if(a.id!=b.id||a.kind!=b.kind||a.textParameters!=b.textParameters)return false;
             const auto equal=[](const Node& left,const Node& right){for(const auto& entry:left.parameters)if(entry.first!="capture_fps"&&parameter(right,entry.first)!=entry.second)return false;return true;};
@@ -3214,7 +3214,7 @@ Actions Service::evaluateDomain(const Context& context,bool vision,bool configur
         // become visible to the independent frame worker.
         if(captureChanged&&context.captureConfigurationChanged)context.captureConfigurationChanged();
         std::lock_guard<std::mutex> lock(telemetryMutex_);configurationErrors_=nextConfiguration->errors;
-        std::atomic_store(&configurationSnapshot_,std::shared_ptr<const ConfigurationSnapshot>(std::move(nextConfiguration)));
+        configurationSnapshot_.store(std::shared_ptr<const ConfigurationSnapshot>(std::move(nextConfiguration)));
     }
     return actions;
 }
@@ -3247,11 +3247,11 @@ void Service::setPreviewNodes(std::vector<int> nodes)
     if(nodes.size()>MaxLivePreviews)nodes.resize(MaxLivePreviews);
     std::sort(nodes.begin(),nodes.end());nodes.erase(std::unique(nodes.begin(),nodes.end()),nodes.end());
     previewTouched_.store(std::chrono::steady_clock::now().time_since_epoch().count(),std::memory_order_relaxed);
-    const auto previous=std::atomic_load(&previewNodes_);
+    const auto previous=previewNodes_.load();
     if(!previous||*previous!=nodes)
     {
-        std::atomic_store(&previewNodes_,std::make_shared<const std::vector<int>>(std::move(nodes)));
-        const auto current=std::atomic_load(&previewNodes_);std::lock_guard<std::mutex> lock(telemetryMutex_);
+        previewNodes_.store(std::make_shared<const std::vector<int>>(std::move(nodes)));
+        const auto current=previewNodes_.load();std::lock_guard<std::mutex> lock(telemetryMutex_);
         for(std::size_t graph=0;graph<MaxGraphs;++graph)for(auto& node:telemetry_.graphs[graph])if(!std::binary_search(current->begin(),current->end(),previewKey(static_cast<int>(graph),node.nodeId)))node.value.preview.reset();
     }
 }
@@ -3259,7 +3259,7 @@ std::shared_ptr<const std::vector<int>> Service::previewNodes() const
 {
     const auto touched=std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(previewTouched_.load(std::memory_order_relaxed)));
     if(!telemetryEnabled_.load(std::memory_order_relaxed)||std::chrono::steady_clock::now()-touched>std::chrono::milliseconds(500))return {};
-    return std::atomic_load(&previewNodes_);
+    return previewNodes_.load();
 }
 Service& service() { static Service instance; return instance; }
 

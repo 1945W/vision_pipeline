@@ -129,7 +129,7 @@ struct Game_overlay::Impl
 
     std::mutex pendingMutex;
     DrawList pending;
-    std::shared_ptr<DrawList> current;
+    std::atomic<std::shared_ptr<DrawList>> current;
 
     std::mutex imgMutex;
     int nextImageId = 1;
@@ -273,7 +273,7 @@ void Game_overlay::Impl::EndFrame()
         std::lock_guard<std::mutex> lk(pendingMutex);
         dl->cmds = pending.cmds;
     }
-    std::atomic_store_explicit(&current, dl, std::memory_order_release);
+    current.store(dl, std::memory_order_release);
 }
 
 void Game_overlay::Impl::AddCmd(const DrawCmd& c)
@@ -525,9 +525,7 @@ bool Game_overlay::Impl::CreateWindowAndDevices()
         return false;
     }
 
-    std::atomic_store_explicit(
-        &current, std::make_shared<DrawList>(),
-        std::memory_order_release);
+    current.store(std::make_shared<DrawList>(), std::memory_order_release);
 
     return true;
 }
@@ -770,7 +768,7 @@ void Game_overlay::Impl::RenderOne()
         }
     }
 
-    auto dl = std::atomic_load_explicit(&current, std::memory_order_acquire);
+    auto dl = current.load(std::memory_order_acquire);
     if (dl)
     {
         for (const auto& c : dl->cmds)

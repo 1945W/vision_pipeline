@@ -35,6 +35,7 @@
 #include "benchmarks/provider_benchmark.h"
 #include "overlay/node_editor.h"
 #include "nodes/vision_runtime.h"
+#include "path_utf8.h"
 
 #ifdef USE_CUDA
 #include "mem/gpu_resource_manager.h"
@@ -103,7 +104,7 @@ static void SetWorkingDirectoryToExecutable()
         std::filesystem::current_path(exeDir, ec);
         if (ec && config.verbose)
         {
-            std::cout << "[Config] Failed to set working dir: " << exeDir.u8string()
+            std::cout << "[Config] Failed to set working dir: " << vision_pipeline::utf8String(exeDir)
                       << " (" << ec.message() << ")" << std::endl;
         }
     }
