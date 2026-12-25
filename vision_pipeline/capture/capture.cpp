@@ -451,7 +451,9 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                         cfg.virtual_camera_heigth,
                         cfg.virtual_camera_name,
                         cfg.capture_fps,
-                        cfg.verbose
+                        cfg.verbose,
+                        width,
+                        height
                     );
                     activeCapturerMethod = method;
                     return capture;
@@ -858,36 +860,6 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                 else
                     cudaDiag.cpuPathFrames++;
 #endif
-
-                if (NormalizeCaptureMethod(currentCfg.capture_method) == "virtual_camera")
-                {
-                    const int ObjectW = std::max(1, captureWidth);
-                    const int ObjectH = std::max(1, captureHeight);
-                    const int roiW = std::min(ObjectW, sourceCpu.cols);
-                    const int roiH = std::min(ObjectH, sourceCpu.rows);
-
-                    if (roiW <= 0 || roiH <= 0)
-                    {
-#ifdef USE_CUDA
-                        MaybeLogCudaCaptureDiagnostics(cudaDiag, currentCfg, activeCapturerMethod);
-#endif
-                        applyFrameLimiter();
-                        continue;
-                    }
-
-                    const int x = std::max(0, (sourceCpu.cols - roiW) / 2);
-                    const int y = std::max(0, (sourceCpu.rows - roiH) / 2);
-                    cv::Mat centered = sourceCpu(cv::Rect(x, y, roiW, roiH));
-
-                    if (roiW != ObjectW || roiH != ObjectH)
-                    {
-                        cv::resize(centered, sourceCpu, cv::Size(ObjectW, ObjectH), 0, 0, cv::INTER_LINEAR);
-                    }
-                    else
-                    {
-                        sourceCpu = centered;
-                    }
-                }
 
                 detectionFrame = sourceCpu;
 
