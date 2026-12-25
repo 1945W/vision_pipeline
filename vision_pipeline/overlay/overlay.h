@@ -19,7 +19,7 @@ extern ID3D11Device* g_pd3dDevice;
 extern ID3D11DeviceContext* g_pd3dDeviceContext;
 extern IDXGISwapChain1* g_pSwapChain;
 extern IDCompositionDevice* g_dcompDevice;
-extern IDCompositionObject* g_dcompObject;
+extern IDCompositionTarget* g_dcompTarget;
 extern IDCompositionVisual* g_dcompVisual;
 extern ID3D11RenderTargetView* g_mainRenderTargetView;
 extern HWND g_hwnd;

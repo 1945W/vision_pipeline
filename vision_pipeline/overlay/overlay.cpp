@@ -57,7 +57,7 @@ ID3D11Device* g_pd3dDevice = NULL;
 ID3D11DeviceContext* g_pd3dDeviceContext = NULL;
 IDXGISwapChain1* g_pSwapChain = NULL;
 IDCompositionDevice* g_dcompDevice = NULL;
-IDCompositionObject* g_dcompObject = NULL;
+IDCompositionTarget* g_dcompTarget = NULL;
 IDCompositionVisual* g_dcompVisual = NULL;
 ID3D11RenderTargetView* g_mainRenderTargetView = NULL;
 HWND g_hwnd = NULL;
@@ -1086,8 +1086,8 @@ bool CreateDeviceD3D(HWND hWnd)
     if (FAILED(hr) || !g_dcompDevice)
         return false;
 
-    hr = g_dcompDevice->CreateObjectForHwnd(hWnd, TRUE, &g_dcompObject);
-    if (FAILED(hr) || !g_dcompObject)
+    hr = g_dcompDevice->CreateTargetForHwnd(hWnd, TRUE, &g_dcompTarget);
+    if (FAILED(hr) || !g_dcompTarget)
         return false;
 
     hr = g_dcompDevice->CreateVisual(&g_dcompVisual);
@@ -1098,7 +1098,7 @@ bool CreateDeviceD3D(HWND hWnd)
     if (FAILED(hr))
         return false;
 
-    hr = g_dcompObject->SetRoot(g_dcompVisual);
+    hr = g_dcompTarget->SetRoot(g_dcompVisual);
     if (FAILED(hr))
         return false;
 
@@ -1157,7 +1157,7 @@ void CleanupDeviceD3D()
     CleanupRenderTarget();
 
     if (g_dcompVisual) { g_dcompVisual->Release(); g_dcompVisual = NULL; }
-    if (g_dcompObject) { g_dcompObject->Release(); g_dcompObject = NULL; }
+    if (g_dcompTarget) { g_dcompTarget->Release(); g_dcompTarget = NULL; }
     if (g_dcompDevice) { g_dcompDevice->Release(); g_dcompDevice = NULL; }
 
     if (g_pSwapChain) { g_pSwapChain->Release(); g_pSwapChain = NULL; }

@@ -116,7 +116,7 @@ struct Game_overlay::Impl
     ComPtr<IWICImagingFactory>     wic;
 
     ComPtr<IDCompositionDevice>    dcompDevice;
-    ComPtr<IDCompositionObject>    dcompObject;
+    ComPtr<IDCompositionTarget>    dcompTarget;
     ComPtr<IDCompositionVisual>    dcompRoot;
 
     std::mutex d2dMutex;
@@ -505,10 +505,10 @@ bool Game_overlay::Impl::CreateWindowAndDevices()
     {
         return false;
     }
-    if (FAILED(dcompDevice->CreateObjectForHwnd(hwnd, TRUE, &dcompObject))) return false;
+    if (FAILED(dcompDevice->CreateTargetForHwnd(hwnd, TRUE, &dcompTarget))) return false;
     if (FAILED(dcompDevice->CreateVisual(&dcompRoot))) return false;
     if (FAILED(dcompRoot->SetContent(swapChain.Get()))) return false;
-    if (FAILED(dcompObject->SetRoot(dcompRoot.Get()))) return false;
+    if (FAILED(dcompTarget->SetRoot(dcompRoot.Get()))) return false;
     dcompDevice->Commit();
 
     if (FAILED(CreateObjects())) return false;
@@ -542,7 +542,7 @@ void Game_overlay::Impl::DestroyWindowAndDevices()
     rtv.Reset();
     swapChain.Reset();
     dcompRoot.Reset();
-    dcompObject.Reset();
+    dcompTarget.Reset();
     dcompDevice.Reset();
     dwFactory.Reset();
     wic.Reset();
