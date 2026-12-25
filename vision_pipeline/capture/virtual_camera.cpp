@@ -501,6 +501,8 @@ VirtualCameraCapture::VirtualCameraCapture(
         }
         negotiatedFourcc_ = FourccToString(static_cast<int>(cap_->get(cv::CAP_PROP_FOURCC)));
         cap_->set(cv::CAP_PROP_CONVERT_RGB, negotiatedFourcc_ == "NV12" ? 0 : 1);
+        if (captureFps_ > 0)
+            cap_->set(cv::CAP_PROP_FPS, captureFps_);
     };
     const auto updateActualDimensions = [&]()
     {
