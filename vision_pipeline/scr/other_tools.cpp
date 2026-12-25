@@ -342,7 +342,19 @@ double GetDisplayConfigRefreshRateForDevice(const wchar_t* gdiDeviceName)
 
         if (wcscmp(sourceName.viewGdiDeviceName, gdiDeviceName) == 0)
         {
-            const double refreshHz = RefreshRateFromRational(path.ObjectInfo.refreshRate);
+            const UINT32 targetModeIndex = path.targetInfo.modeInfoIdx;
+            if (targetModeIndex == DISPLAYCONFIG_PATH_MODE_IDX_INVALID ||
+                targetModeIndex >= modeCount)
+            {
+                continue;
+            }
+
+            const DISPLAYCONFIG_MODE_INFO& targetMode = modes[targetModeIndex];
+            if (targetMode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET)
+                continue;
+
+            const double refreshHz =
+                RefreshRateFromRational(targetMode.targetVideoSignalInfo.vSyncFreq);
             if (refreshHz > 0.0)
                 return refreshHz;
         }
