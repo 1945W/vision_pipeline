@@ -102,7 +102,7 @@ struct Game_overlay::Impl
     ComPtr<ID3D11Device>           d3d;
     ComPtr<ID3D11DeviceContext>    d3dCtx;
     ComPtr<IDXGISwapChain1>        swapChain;
-    ComPtr<ID3D11RenderObjectView> rtv;
+    ComPtr<ID3D11RenderTargetView> rtv;
 
     ComPtr<ID2D1Factory1>          d2dFactory;
     ComPtr<ID2D1Device>            d2dDevice;
@@ -561,7 +561,7 @@ HRESULT Game_overlay::Impl::CreateObjects()
     if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&bb))))
         return E_FAIL;
 
-    if (FAILED(d3d->CreateRenderObjectView(bb.Get(), nullptr, &rtv)))
+    if (FAILED(d3d->CreateRenderTargetView(bb.Get(), nullptr, &rtv)))
         return E_FAIL;
 
     if (!d2dFactory)

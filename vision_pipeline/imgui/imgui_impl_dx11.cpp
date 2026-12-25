@@ -515,7 +515,7 @@ bool    ImGui_ImplDX11_CreateDeviceObjects()
             sampler sampler0;\
             Texture2D texture0;\
             \
-            float4 main(PS_INPUT input) : SV_Object\
+            float4 main(PS_INPUT input) : SV_Target\
             {\
             float4 out_col = input.col * texture0.Sample(sampler0, input.uv); \
             return out_col; \
@@ -537,14 +537,14 @@ bool    ImGui_ImplDX11_CreateDeviceObjects()
         D3D11_BLEND_DESC desc;
         ZeroMemory(&desc, sizeof(desc));
         desc.AlphaToCoverageEnable = false;
-        desc.RenderObject[0].BlendEnable = true;
-        desc.RenderObject[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
-        desc.RenderObject[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-        desc.RenderObject[0].BlendOp = D3D11_BLEND_OP_ADD;
-        desc.RenderObject[0].SrcBlendAlpha = D3D11_BLEND_ONE;
-        desc.RenderObject[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
-        desc.RenderObject[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-        desc.RenderObject[0].RenderObjectWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        desc.RenderTarget[0].BlendEnable = true;
+        desc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+        desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+        desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         bd->pd3dDevice->CreateBlendState(&desc, &bd->pBlendState);
     }
 

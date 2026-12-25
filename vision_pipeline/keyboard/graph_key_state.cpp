@@ -4,7 +4,7 @@
 #include <Windows.h>
 #include "keyboard/graph_key_state.h"
 #include "keyboard/keycodes.h"
-#include "mouse/MouseInput.h"
+#include "input_devices/MouseInput.h"
 #include "runtime/input_state.h"
 #include <array>
 #include <vector>

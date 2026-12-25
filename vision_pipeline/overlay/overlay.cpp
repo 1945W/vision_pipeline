@@ -59,7 +59,7 @@ IDXGISwapChain1* g_pSwapChain = NULL;
 IDCompositionDevice* g_dcompDevice = NULL;
 IDCompositionObject* g_dcompObject = NULL;
 IDCompositionVisual* g_dcompVisual = NULL;
-ID3D11RenderObjectView* g_mainRenderObjectView = NULL;
+ID3D11RenderTargetView* g_mainRenderTargetView = NULL;
 HWND g_hwnd = NULL;
 
 extern Config config;
@@ -68,8 +68,8 @@ extern std::atomic<bool> shouldExit;
 
 bool CreateDeviceD3D(HWND hWnd);
 void CleanupDeviceD3D();
-void CreateRenderObject();
-void CleanupRenderObject();
+void CreateRenderTarget();
+void CleanupRenderTarget();
 
 ID3D11BlendState* g_pBlendState = nullptr;
 
@@ -978,14 +978,14 @@ bool InitializeBlendState()
     ZeroMemory(&blendDesc, sizeof(blendDesc));
 
     blendDesc.AlphaToCoverageEnable = FALSE;
-    blendDesc.RenderObject[0].BlendEnable = TRUE;
-    blendDesc.RenderObject[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
-    blendDesc.RenderObject[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-    blendDesc.RenderObject[0].BlendOp = D3D11_BLEND_OP_ADD;
-    blendDesc.RenderObject[0].SrcBlendAlpha = D3D11_BLEND_ONE;
-    blendDesc.RenderObject[0].DestBlendAlpha = D3D11_BLEND_ZERO;
-    blendDesc.RenderObject[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-    blendDesc.RenderObject[0].RenderObjectWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    blendDesc.RenderTarget[0].BlendEnable = TRUE;
+    blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+    blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 
     HRESULT hr = g_pd3dDevice->CreateBlendState(&blendDesc, &g_pBlendState);
     if (FAILED(hr))
@@ -1107,26 +1107,26 @@ bool CreateDeviceD3D(HWND hWnd)
     if (!InitializeBlendState())
         return false;
 
-    CreateRenderObject();
+    CreateRenderTarget();
     return true;
 }
 
-void CreateRenderObject()
+void CreateRenderTarget()
 {
     ID3D11Texture2D* pBackBuffer = NULL;
     g_pSwapChain->GetBuffer(0, IID_PPV_ARGS(&pBackBuffer));
-    g_pd3dDevice->CreateRenderObjectView(pBackBuffer, NULL, &g_mainRenderObjectView);
+    g_pd3dDevice->CreateRenderTargetView(pBackBuffer, NULL, &g_mainRenderTargetView);
     pBackBuffer->Release();
 }
 
-void CleanupRenderObject()
+void CleanupRenderTarget()
 {
     if (g_pd3dDeviceContext)
     {
-        ID3D11RenderObjectView* nullRenderObject = nullptr;
-        g_pd3dDeviceContext->OMSetRenderObjects(1, &nullRenderObject, NULL);
+        ID3D11RenderTargetView* nullRenderTarget = nullptr;
+        g_pd3dDeviceContext->OMSetRenderTargets(1, &nullRenderTarget, NULL);
     }
-    if (g_mainRenderObjectView) { g_mainRenderObjectView->Release(); g_mainRenderObjectView = NULL; }
+    if (g_mainRenderTargetView) { g_mainRenderTargetView->Release(); g_mainRenderTargetView = NULL; }
 }
 
 static bool ResizeOverlayBackBuffer(UINT width, UINT height)
@@ -1140,12 +1140,12 @@ static bool ResizeOverlayBackBuffer(UINT width, UINT height)
     if (!g_pd3dDevice || !g_pSwapChain)
         return true;
 
-    CleanupRenderObject();
+    CleanupRenderTarget();
     const HRESULT hr = g_pSwapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
     if (FAILED(hr))
         return false;
 
-    CreateRenderObject();
+    CreateRenderTarget();
     if (g_dcompDevice)
         g_dcompDevice->Commit();
 
@@ -1154,7 +1154,7 @@ static bool ResizeOverlayBackBuffer(UINT width, UINT height)
 
 void CleanupDeviceD3D()
 {
-    CleanupRenderObject();
+    CleanupRenderTarget();
 
     if (g_dcompVisual) { g_dcompVisual->Release(); g_dcompVisual = NULL; }
     if (g_dcompObject) { g_dcompObject->Release(); g_dcompObject = NULL; }
@@ -1570,7 +1570,7 @@ bool CreateOverlayWindow()
 
 static HRESULT RenderOverlayFrame(bool allowAutoResize, bool allowConfigSave)
 {
-    if (!g_overlayVisible || !g_pSwapChain || !g_pd3dDeviceContext || !g_mainRenderObjectView ||
+    if (!g_overlayVisible || !g_pSwapChain || !g_pd3dDeviceContext || !g_mainRenderTargetView ||
         !ImGui::GetCurrentContext() || g_renderingOverlayFrame)
     {
         return S_FALSE;
@@ -1861,8 +1861,8 @@ static HRESULT RenderOverlayFrame(bool allowAutoResize, bool allowConfigSave)
     ImGui::Render();
 
     const float clear_color_with_alpha[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    g_pd3dDeviceContext->OMSetRenderObjects(1, &g_mainRenderObjectView, NULL);
-    g_pd3dDeviceContext->ClearRenderObjectView(g_mainRenderObjectView, clear_color_with_alpha);
+    g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, NULL);
+    g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clear_color_with_alpha);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
     const HRESULT result = g_pSwapChain->Present(0, 0);

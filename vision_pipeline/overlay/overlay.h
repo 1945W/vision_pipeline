@@ -13,13 +13,15 @@
 #include "cv_vision_pipeline.h"
 #include "window_geometry.h"
 
+struct ID3D11RenderTargetView;
+
 extern ID3D11Device* g_pd3dDevice;
 extern ID3D11DeviceContext* g_pd3dDeviceContext;
 extern IDXGISwapChain1* g_pSwapChain;
 extern IDCompositionDevice* g_dcompDevice;
 extern IDCompositionObject* g_dcompObject;
 extern IDCompositionVisual* g_dcompVisual;
-extern ID3D11RenderObjectView* g_mainRenderObjectView;
+extern ID3D11RenderTargetView* g_mainRenderTargetView;
 extern HWND g_hwnd;
 
 void OverlayThread();

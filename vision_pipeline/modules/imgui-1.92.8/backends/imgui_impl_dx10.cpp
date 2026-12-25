@@ -499,7 +499,7 @@ bool    ImGui_ImplDX10_CreateDeviceObjects()
             sampler sampler0;\
             Texture2D texture0;\
             \
-            float4 main(PS_INPUT input) : SV_Object\
+            float4 main(PS_INPUT input) : SV_Target\
             {\
             float4 out_col = input.col * texture0.Sample(sampler0, input.uv); \
             return out_col; \
@@ -528,7 +528,7 @@ bool    ImGui_ImplDX10_CreateDeviceObjects()
         desc.SrcBlendAlpha = D3D10_BLEND_ONE;
         desc.DestBlendAlpha = D3D10_BLEND_INV_SRC_ALPHA;
         desc.BlendOpAlpha = D3D10_BLEND_OP_ADD;
-        desc.RenderObjectWriteMask[0] = D3D10_COLOR_WRITE_ENABLE_ALL;
+        desc.RenderTargetWriteMask[0] = D3D10_COLOR_WRITE_ENABLE_ALL;
         bd->pd3dDevice->CreateBlendState(&desc, &bd->pBlendState);
     }
 
