@@ -99,6 +99,7 @@ Full wrappers import `VsDevCmd.bat`, restore backend dependencies, prepare OpenC
 |---|---|
 | SimpleIni | `vision_pipeline\modules\SimpleIni.h` |
 | serial | `vision_pipeline\modules\serial\` |
+| MAKCU Medius | [Official `medius-capi` v3.4.2 Windows x64 MSVC package](https://github.com/K4HVH/medius/releases/tag/v3.4.2) (control protocol 9, C ABI 9). |
 | TensorRT | `vision_pipeline\modules\TensorRT-*\` |
 | DML OpenCV | `vision_pipeline\modules\opencv\build\dml\` |
 | CUDA OpenCV | `vision_pipeline\modules\opencv\build\cuda\install\` |
