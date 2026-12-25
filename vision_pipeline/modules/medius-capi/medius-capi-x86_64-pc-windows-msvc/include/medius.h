@@ -1,11 +1,4 @@
-/* medius C ABI. https://medius.k4tech.net/bindings/c. MIT.
- *
- * Threads: a device, event-stream, input-stream, LOG-stream, clip or mock handle may be used from
- * several threads at once. A stream may be closed (medius_*_stream_close) while another thread is
- * blocked receiving on it, and that receive returns at once. Use a clip builder, clip frame or
- * timeline from one thread at a time. Free a handle only when no other thread is using it: close a
- * stream, let its receivers return, then free it.
- */
+/* medius C ABI. See https://github.com/K4HVH/medius. MIT. */
 
 #ifndef MEDIUS_H
 #define MEDIUS_H
@@ -24,7 +17,7 @@
 // Most entries in a decoded `RESP(LOCKS)`.
 #define MEDIUS_MAX_LOCKS 256
 
-// Log line text capacity (the wire payload is <=512 bytes).
+// Log line text capacity (the wire payload is at most 512 bytes).
 #define MEDIUS_MAX_LOG_TEXT 512
 
 // Discovered serial-port path capacity.
@@ -60,14 +53,10 @@
 // Rewrite payload bytes the box holds across all rules (firmware `REWRITE_POOL`).
 #define MEDIUS_REWRITE_PAYLOAD_POOL 2048
 
-// Largest byte payload one control-link frame carries (`MAX_PAYLOAD`).
+// Largest byte payload one control-link frame carries (`MAX_PAYLOAD`): the bound on a
+// `medius_device_raw` write, a rewrite payload, a descriptor patch and a control transfer's data
+// stage.
 #define MEDIUS_MAX_DEV_PAYLOAD 512
-
-// Most OUT data one `medius_device_transfer` carries: one frame less its header.
-#define MEDIUS_MAX_TRANSFER_OUT 501
-
-// Longest control-transfer reply: wLength 65535 rounded up to whole 64-byte packets.
-#define MEDIUS_MAX_TRANSFER_REPLY 65536
 
 // CATCH classes (`MediusCatchFilter::class`). 0-3 are the `LOCK` and `INJECT` classes; 4-11 are
 // byte-oriented traffic.
@@ -91,10 +80,11 @@
 // Vendor-interface bulk traffic, keyed by endpoint number and direction.
 #define MEDIUS_CATCH_CLASS_VENDOR_BULK 7
 
-// A control transaction the game PC received, keyed by endpoint number (0 = EP0).
+// A control transaction the game PC received, keyed by endpoint number (0 = EP0); on EP0, class
+// and vendor requests only.
 #define MEDIUS_CATCH_CLASS_CONTROL 8
 
-// Bytes the clone emitted, keyed by endpoint number, direction IN.
+// Bytes the clone put on the wire, keyed by endpoint number, direction IN.
 #define MEDIUS_CATCH_CLASS_EMIT 9
 
 // Bus lifecycle: reset, suspend, configuration and interface changes, attach and detach.
@@ -115,8 +105,8 @@
 // `MediusClockEstimate::rate_ppb` when the box has fitted no drift rate.
 #define MEDIUS_CLOCK_RATE_NONE INT32_MIN
 
-// `LOCK` scale: percent of the native value kept. 0 blocks, 100 passes, >100 amplifies up to 255
-// (2.55x), and a negative scale reverses what it keeps, down to `MEDIUS_LOCK_SCALE_MIN`.
+// `LOCK` scale: percent of the physical value kept. 0 blocks, 100 passes, above 100 amplifies up
+// to 255 (2.55x), and a negative scale reverses what it keeps, down to `MEDIUS_LOCK_SCALE_MIN`.
 #define MEDIUS_LOCK_SCALE_BLOCK 0
 
 #define MEDIUS_LOCK_SCALE_PASS 100
@@ -153,7 +143,7 @@
 
 // The C ABI version this header declares, bumped on any breaking change. Compare with
 // `medius_abi_version()` once at start-up.
-#define MEDIUS_ABI_VERSION 12
+#define MEDIUS_ABI_VERSION 9
 
 // Result of a fallible `medius_*` call: `MEDIUS_OK` is 0, anything else a failure.
 enum MediusStatus
@@ -175,7 +165,7 @@ enum MediusStatus
     MEDIUS_STATUS_ERR_UNKNOWN = 11,
     // The subscription needs more entries than the box's table holds.
     MEDIUS_STATUS_ERR_CATCH_TABLE_FULL = 12,
-    // A catch subscription with no filters.
+    // A catch subscription with no filters, which would never yield an event.
     MEDIUS_STATUS_ERR_EMPTY_SUBSCRIPTION = 13,
     // A non-zero `capture` on an input class, which carries no packet.
     MEDIUS_STATUS_ERR_CAPTURE_NOT_APPLICABLE = 14,
@@ -185,9 +175,9 @@ enum MediusStatus
     MEDIUS_STATUS_ERR_WILDCARD_NOT_INPUT = 16,
     // An input filter narrowed to one edge, which cannot be decoded into press and release.
     MEDIUS_STATUS_ERR_HALF_EDGE_INPUT_FILTER = 17,
-    // An exact id equal to the blanket sentinel, which addresses the whole class.
+    // An exact id equal to the blanket sentinel, which would address the whole class.
     MEDIUS_STATUS_ERR_RESERVED_ID = 18,
-    // `MEDIUS_DIRECTION_WITH` / `_AGAINST` on a Object with no bearing.
+    // `MEDIUS_DIRECTION_WITH` / `_AGAINST` on a target with no bearing.
     MEDIUS_STATUS_ERR_RELATIVE_DIRECTION = 19,
     // A lock scale outside `MEDIUS_LOCK_SCALE_MIN ..= MEDIUS_LOCK_SCALE_MAX`.
     MEDIUS_STATUS_ERR_LOCK_SCALE_RANGE = 20,
@@ -213,21 +203,15 @@ enum MediusStatus
     MEDIUS_STATUS_ERR_CLIP_FRAME_COUNT = 30,
     // A clip frame that encodes to more than `MEDIUS_CLIP_ENTRY_MAX` bytes.
     MEDIUS_STATUS_ERR_CLIP_FRAME_TOO_LONG = 31,
-    // A control transfer, or a clip's, whose data disagrees with its setup packet.
-    MEDIUS_STATUS_ERR_TRANSFER_DATA = 32,
+    // A clip transfer whose data disagrees with its setup packet: `length` bytes for OUT, none for
+    // IN.
+    MEDIUS_STATUS_ERR_CLIP_TRANSFER_DATA = 32,
     // A clip packet trigger the box would refuse; `medius_last_error_message` says why.
     MEDIUS_STATUS_ERR_CLIP_PACKET_TRIGGER = 33,
     // A rewrite rule with more than `MEDIUS_MAX_REWRITE_MATCH` match bytes.
     MEDIUS_STATUS_ERR_REWRITE_MATCH_TOO_LONG = 34,
-    // A rewrite payload larger than what the other held rules leave of
-    // `MEDIUS_REWRITE_PAYLOAD_POOL`.
+    // A rewrite payload past what the held rules leave of `MEDIUS_REWRITE_PAYLOAD_POOL`.
     MEDIUS_STATUS_ERR_REWRITE_POOL_FULL = 35,
-    // A transfer timeout outside 1 to 65535 ms.
-    MEDIUS_STATUS_ERR_TRANSFER_TIMEOUT_RANGE = 36,
-    // A transfer reply that lost a chunk between the box's chips or on the control link.
-    MEDIUS_STATUS_ERR_TRANSFER_REPLY_INCOMPLETE = 37,
-    // The control port is open in another process (Linux); `medius_last_error_message` names each holder.
-    MEDIUS_STATUS_ERR_PORT_BUSY = 38,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -255,18 +239,18 @@ typedef uint8_t MediusEmitMode;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// How the box reads whether native motion runs with or against injected motion.
+// How the box reads whether physical motion runs with or against its injection.
 enum MediusBearingMode
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
-    // Each axis compares its sign against its bearing.
+    // Each axis compares its sign against its own bearing.
     MEDIUS_BEARING_MODE_PER_AXIS = 0,
-    // Projects the native delta onto the injected XY vector. One relative scale governs both
-    // axes: the lower of X's and Y's, which is also what reads back. Each axis's absolute scale
-    // then applies to what the projection left on that axis, not to the sign the report carried
-    // (an absolute scale governs what is emitted).
+    // Projects the physical delta onto the injected XY vector. One relative scale, the lower of
+    // X's and Y's, governs both axes and is what reads back. Each axis's absolute scale then
+    // applies to what the projection left, not to the report's sign: it governs what reaches the
+    // PC.
     MEDIUS_BEARING_MODE_VECTOR = 1,
 };
 #ifndef __cplusplus
@@ -277,7 +261,8 @@ typedef uint8_t MediusBearingMode;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// Motion render texture: the paced fill (`MEDIUS_RENDER_MODE_OFF`) or the learned native texture.
+// Motion render texture: off is the paced fill; the rest render the device's learned texture and
+// differ only in the onboard smoother.
 enum MediusRenderMode
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -304,9 +289,10 @@ enum MediusControlStatus
  {
     // The transaction completed.
     MEDIUS_CONTROL_STATUS_OK = 0,
-    // The real device STALLed, or a `MEDIUS_REWRITE_ACTION_STALL` rule refused the request.
+    // A STALL: from the device, from a rule that refused the request, or, above endpoint 0, for a
+    // request that failed.
     MEDIUS_CONTROL_STATUS_STALLED = 1,
-    // NAKed until the PC gave up.
+    // NAKed until the host gave up, on endpoint 0 only.
     MEDIUS_CONTROL_STATUS_NAKED = 2,
     // A handshake value this build does not know; `MediusTrafficEvent::flags` bits 0-1 hold it.
     MEDIUS_CONTROL_STATUS_OTHER = 3,
@@ -326,10 +312,7 @@ enum MediusBusEventKind
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
     MEDIUS_BUS_EVENT_KIND_RESET = 0,
-    // The host suspended the bus; the box suspends the real device with it.
     MEDIUS_BUS_EVENT_KIND_SUSPEND = 1,
-    // The host resumed the bus, and the box resumes the real device with it. Also follows a remote
-    // wakeup the box signals, for an injection or one from the real device.
     MEDIUS_BUS_EVENT_KIND_RESUME = 2,
     // `SET_CONFIGURATION` selected `configuration`.
     MEDIUS_BUS_EVENT_KIND_CONFIGURED = 3,
@@ -341,9 +324,7 @@ enum MediusBusEventKind
     MEDIUS_BUS_EVENT_KIND_CLONE_UP = 8,
     MEDIUS_BUS_EVENT_KIND_CLONE_DOWN = 9,
 };
-#ifdef __cplusplus
-typedef enum MediusBusEventKind MediusBusEventKind;
-#else
+#ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
 typedef enum MediusBusEventKind MediusBusEventKind;
 #else
@@ -405,7 +386,7 @@ enum MediusInputKind
     MEDIUS_INPUT_KIND_PRESS = 0,
     // A momentary usage came up; read `usage`.
     MEDIUS_INPUT_KIND_RELEASE = 1,
-    // A relative-motion report; read `dx`/`dy`/`dz`/`pan`.
+    // A relative-motion report; read `dx`/`dy`/`dz`.
     MEDIUS_INPUT_KIND_MOTION = 2,
 };
 #ifndef __cplusplus
@@ -521,7 +502,7 @@ enum MediusBlanket
   : uint8_t
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
-    MEDIUS_BLANKET_tracking = 0,
+    MEDIUS_BLANKET_AIM = 0,
     MEDIUS_BLANKET_WHEEL = 1,
     MEDIUS_BLANKET_BUTTONS = 2,
     MEDIUS_BLANKET_KEYS = 3,
@@ -594,7 +575,7 @@ typedef uint8_t MediusClipAction;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// Box-side clip lifecycle state (`medius_clip_query_status`).
+// Device-side clip lifecycle state (`medius_clip_query_status`).
 enum MediusClipState
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -617,11 +598,7 @@ typedef uint8_t MediusClipState;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// The cloned device's primary kind, from its HID report descriptors and Boot declarations.
-//
-// A device with both kinds reads keyboard if it has a full key bitmap (unless it declares Boot for
-// both) or declares Boot for its keyboard only. Otherwise it reads mouse. With no full key bitmap
-// and no Boot mouse, its first use settles it (motion: mouse; typing: keyboard), kept per device.
+// The cloned device's primary kind, from its Boot-interface protocol.
 enum MediusDeviceKind
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -645,15 +622,15 @@ enum MediusDirection
   : uint8_t
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
-    // Both edges, signs or flows.
+    // Both edges, both signs, or both flows; on a `LOCK` scale the two fixed signs, with the
+    // relative pair passing.
     MEDIUS_DIRECTION_BOTH = 0,
     MEDIUS_DIRECTION_POSITIVE = 1,
     MEDIUS_DIRECTION_NEGATIVE = 2,
-    // Axis sign along the bearing (the injected direction), not a fixed axis sign. Inert while no
-    // bearing is live. Axes only.
+    // The axis sign the box is injecting, measured against the bearing, so the sign covered
+    // follows the injection; inert while no bearing is live. Axes only.
     MEDIUS_DIRECTION_WITH = 3,
-    // Axis sign opposing the bearing (the injected direction), not a fixed axis sign. Inert while
-    // no bearing is live. Axes only.
+    // The axis sign opposing the box's injection, measured against the bearing. Axes only.
     MEDIUS_DIRECTION_AGAINST = 4,
 };
 #ifndef __cplusplus
@@ -702,45 +679,45 @@ typedef uint8_t MediusLedMode;
 #endif // __cplusplus
 
 // Which status LED a command addresses.
-enum MediusLedObject
+enum MediusLedTarget
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
-    MEDIUS_LED_Object_DEVICE = 0,
-    MEDIUS_LED_Object_HOST = 1,
-    MEDIUS_LED_Object_BOTH = 2,
+    MEDIUS_LED_TARGET_DEVICE = 0,
+    MEDIUS_LED_TARGET_HOST = 1,
+    MEDIUS_LED_TARGET_BOTH = 2,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
-typedef enum MediusLedObject MediusLedObject;
+typedef enum MediusLedTarget MediusLedTarget;
 #else
-typedef uint8_t MediusLedObject;
+typedef uint8_t MediusLedTarget;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
 // What a lock addresses: a relative axis, or a momentary usage (button/key/media).
-enum MediusLockObjectKind
+enum MediusLockTargetKind
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
     // The X cursor axis.
-    MEDIUS_LOCK_Object_KIND_X = 0,
+    MEDIUS_LOCK_TARGET_KIND_X = 0,
     // The Y cursor axis.
-    MEDIUS_LOCK_Object_KIND_Y = 1,
+    MEDIUS_LOCK_TARGET_KIND_Y = 1,
     // The wheel.
-    MEDIUS_LOCK_Object_KIND_WHEEL = 2,
+    MEDIUS_LOCK_TARGET_KIND_WHEEL = 2,
     // AC Pan (horizontal scroll).
-    MEDIUS_LOCK_Object_KIND_PAN = 3,
+    MEDIUS_LOCK_TARGET_KIND_PAN = 3,
     // A momentary usage; read `usage`.
-    MEDIUS_LOCK_Object_KIND_USAGE = 4,
+    MEDIUS_LOCK_TARGET_KIND_USAGE = 4,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
-typedef enum MediusLockObjectKind MediusLockObjectKind;
+typedef enum MediusLockTargetKind MediusLockTargetKind;
 #else
-typedef uint8_t MediusLockObjectKind;
+typedef uint8_t MediusLockTargetKind;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -763,7 +740,7 @@ typedef uint8_t MediusMotionKind;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// Whether a delta obeys movement riding or bypasses it.
+// When a delta reaches the game PC, against movement riding.
 enum MediusMoveTiming
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -819,26 +796,28 @@ typedef uint8_t MediusPendingMotion;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// Reboot Object: chip and mode.
-enum MediusRebootObject
+// Reboot target: chip and mode.
+enum MediusRebootTarget
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
-    MEDIUS_REBOOT_Object_DEVICE_DOWNLOAD = 0,
-    MEDIUS_REBOOT_Object_HOST_DOWNLOAD = 1,
-    MEDIUS_REBOOT_Object_DEVICE_RUN = 2,
-    MEDIUS_REBOOT_Object_HOST_RUN = 3,
+    MEDIUS_REBOOT_TARGET_DEVICE_DOWNLOAD = 0,
+    MEDIUS_REBOOT_TARGET_HOST_DOWNLOAD = 1,
+    MEDIUS_REBOOT_TARGET_DEVICE_RUN = 2,
+    MEDIUS_REBOOT_TARGET_HOST_RUN = 3,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
-typedef enum MediusRebootObject MediusRebootObject;
+typedef enum MediusRebootTarget MediusRebootTarget;
 #else
-typedef uint8_t MediusRebootObject;
+typedef uint8_t MediusRebootTarget;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// What the top-ranked matching rewrite rule does to the packet, as the `action` byte.
+// What the top-ranked matching rewrite rule does to the packet (§3.14), as the `action` byte.
+// `Drop` is report surfaces only; `Answer`/`Stall`/`Nak` and the two reply rewrites are
+// control-only, matching the box's own check.
 enum MediusRewriteAction
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -862,7 +841,9 @@ typedef uint8_t MediusRewriteAction;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// A traffic class a rewrite rule addresses, as the `class` byte of a `MediusRewriteRule`.
+// A traffic class a rewrite rule addresses (§3.14): the write-direction `CATCH` classes the box
+// rewrites, as the `class` byte of a `MediusRewriteRule`/`MediusRewriteEntry`. `Any` is the wire
+// wildcard `0xFF`: `Pass`/`Patch`/`Replace` only, applied at every surface a packet crosses.
 enum MediusRewriteClass
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -884,46 +865,17 @@ typedef uint8_t MediusRewriteClass;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// Where a control transfer ended: the `stage` byte of a `MediusTransferOutcome`.
-enum MediusTransferStage
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-    MEDIUS_TRANSFER_STAGE_SETUP = 0,
-    MEDIUS_TRANSFER_STAGE_DATA = 1,
-    // The status stage, where a completed transfer ends.
-    MEDIUS_TRANSFER_STAGE_STATUS = 2,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum MediusTransferStage MediusTransferStage;
-#else
-typedef uint8_t MediusTransferStage;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
-// How a control transfer ended: the `status` byte of a `MediusTransferOutcome`.
+// How a control transfer ended (§3.14): the `status` byte of a `MediusTransferOutcome`. An unnamed
+// byte is a status this build does not know, carried through verbatim.
 enum MediusTransferStatus
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
-    // Completed.
     MEDIUS_TRANSFER_STATUS_OK = 0,
-    // The game PC held the pipe until the timeout, or took it from the transfer in `stage`.
-    MEDIUS_TRANSFER_STATUS_BUSY = 249,
-    // The game PC has suspended the clone, and with it the real device: nothing was sent.
-    MEDIUS_TRANSFER_STATUS_SUSPENDED = 250,
-    // Native packets were corrupt or overran the buffer, or the host chip had no free channel.
-    MEDIUS_TRANSFER_STATUS_ERROR = 251,
-    // Never sent: the opt-in is off, `ep` is undeclared, or the box had no room for it.
     MEDIUS_TRANSFER_STATUS_REFUSED = 252,
-    // The real device STALLed, in `stage`.
     MEDIUS_TRANSFER_STATUS_STALL = 253,
-    // No answer: the real device NAKed until the timeout, or the host chip's reply was lost.
-    MEDIUS_TRANSFER_STATUS_NO_ANSWER = 254,
-    // No device attached.
+    MEDIUS_TRANSFER_STATUS_NAK = 254,
     MEDIUS_TRANSFER_STATUS_NO_DEVICE = 255,
 };
 #ifndef __cplusplus
@@ -984,7 +936,7 @@ typedef struct MediusMockBox MediusMockBox;
 //
 // A catch stamp is microseconds on a chip that booted before this process: it wraps every ~71.6
 // minutes and is unrelated to any clock here. Feed every event in as it arrives, in order, with
-// the caller's monotonic `now_ns`.
+// your monotonic `now_ns`.
 typedef struct MediusTimeline MediusTimeline;
 
 // A momentary usage for `medius_device_inject`; build with the `medius_usage_*` helpers.
@@ -1005,7 +957,8 @@ typedef struct MediusSetup {
     uint16_t length;
 } MediusSetup;
 
-// One clip input trigger: `on`'s `edge` drives `action`.
+// One clip input trigger: `on`'s `edge` drives `action`; `consume` suppresses the input from the
+// game. The other trigger kind is `MediusClipPacketTrigger`.
 typedef struct MediusClipTrigger {
     struct MediusUsage on;
     // A `MEDIUS_EDGE_*` value.
@@ -1015,15 +968,15 @@ typedef struct MediusClipTrigger {
     uint8_t consume;
 } MediusClipTrigger;
 
-// One clip packet trigger, keyed by `(class, id, direction, match, mask)`. A traffic packet whose
+// One clip packet trigger, keyed by `(class, id, direction, match, mask)`: a traffic packet whose
 // head matches under the mask drives `action` on the box's next tick, with no host round trip. The
 // other trigger kind is `MediusClipTrigger`.
 //
-// `match_bytes[0..match_len]` and `mask[0..mask_len]` are one length. A packet matches when
-// `head[i] & mask[i] == match_bytes[i]` for every match byte; an empty match takes every packet on
-// the address. For `MEDIUS_CATCH_CLASS_CONTROL` the head is the 8 setup bytes, then the first 8
-// bytes of OUT data. A `MEDIUS_CATCH_CLASS_EMIT` trigger matches the clip's frames as well as
-// native and injected ones, but not the clip's raw reports.
+// `match_bytes[0..match_len]` and `mask[0..mask_len]` are the masked head compare, equal in
+// length: a packet matches when `head[i] & mask[i] == match_bytes[i]` for each, and an empty match
+// takes every packet on the address. For `MEDIUS_CATCH_CLASS_CONTROL` the head is the 8 setup
+// bytes, then the first 8 bytes of OUT data. A `MEDIUS_CATCH_CLASS_EMIT` trigger sees the clip's
+// frames as well as native and injected ones, but none of the clip's raw reports.
 //
 // `medius_clip_bind_packet` and the box refuse a trigger no packet can match: a match bit outside
 // its mask (packet bytes are masked before the compare), or a direction the class never carries.
@@ -1049,8 +1002,8 @@ typedef struct MediusClipPacketTrigger {
     uint8_t direction;
     // A `MEDIUS_CLIP_ACTION_*` value.
     uint8_t action;
-    // Drop each packet the trigger matches as the top-ranked trigger, ahead of the rewrite table.
-    // Dropping makes the clone imperfect, so the box holds a consuming trigger only under
+    // Drop each packet the trigger matches as the top-ranked trigger, before the rewrite table
+    // sees it. Dropping alters the wire, so the box holds a consuming trigger only under
     // `medius_device_allow_imperfect_clones`, on any class but `CONTROL`.
     uint8_t consume;
     // Drive `action` on the first of a run of matching packets, so a device repeating a held state
@@ -1058,24 +1011,24 @@ typedef struct MediusClipPacketTrigger {
     // other than `CONTROL`, a concrete `id`, and `POSITIVE` or `NEGATIVE`.
     uint8_t once_per_run;
     // With `once_per_run`, how many leading match bytes select the run's stream within the address
-    // (a report ID); 0 without. The rest are the condition. So `selector_len` is below
-    // `match_len`, and the mask past it has >=1 bit set: a condition every packet of the stream
-    // meets would make a run that never ends.
+    // (a report ID); 0 without. The rest are the condition, so it is below `match_len` and the
+    // mask past it has a bit set: a condition every packet of the stream meets is a run that never
+    // ends.
     uint8_t selector_len;
     // Valid bytes in `match_bytes` (must equal `mask_len`).
     uint16_t match_len;
     // Valid bytes in `mask` (must equal `match_len`).
     uint16_t mask_len;
-    // Every set bit of `match_bytes[0..match_len]` is set in `mask`; both are sent as given.
+    // Every set bit of `match_bytes[0..match_len]` is set in `mask`; both go to the box as given.
     uint8_t match_bytes[MEDIUS_MAX_PKT_MATCH];
     uint8_t mask[MEDIUS_MAX_PKT_MATCH];
-    // Packets matched as the top-ranked trigger since bind or overwrite (saturating). A
+    // Packets matched as the top-ranked trigger since bind or overwrite; saturates. A
     // `once_per_run` trigger counts every packet of a run. Filled by `medius_clip_query_config`,
     // read by `medius_mock_set_clip_settings`, not sent by `medius_clip_bind_packet`.
     uint16_t hits;
 } MediusClipPacketTrigger;
 
-// Box-side clip ring and playback counters (the `RESP(CLIP)` runtime view).
+// Device-side clip ring and playback counters (the `RESP(CLIP)` runtime view).
 typedef struct MediusClipStatus {
     // A `MEDIUS_CLIP_STATE_*` value.
     uint8_t state;
@@ -1088,10 +1041,10 @@ typedef struct MediusClipStatus {
     uint16_t underruns;
     uint16_t overruns;
     uint16_t seq_gaps;
-    // Clip transfers the real device completed.
+    // Clip transfers the device completed.
     uint16_t xfers;
     // Clip transfers that ended otherwise: refused, no reply, no room in the box's queue, or
-    // dropped behind one the real device did not reply to.
+    // dropped behind one the device did not reply to.
     uint16_t xfer_errs;
     // Raw reports and transfers discarded with the imperfect-clone opt-in off.
     uint16_t gated;
@@ -1106,8 +1059,7 @@ typedef struct MediusClipSettings {
     uint8_t loop_;
     uint8_t retain;
     uint8_t finalized;
-    // Whether clip motion rides native reports (`medius_clip_set_ride`). 0 (the default) emits it
-    // at once.
+    // Whether the clip's motion waits to ride a native report (`medius_clip_set_ride`).
     uint8_t ride;
     // Input triggers.
     struct MediusClipTrigger triggers[MEDIUS_CLIP_TRIG_MAX];
@@ -1124,8 +1076,7 @@ typedef struct MediusPortInfo {
     char path[MEDIUS_MAX_PATH];
     uint16_t vid;
     uint16_t pid;
-    // Control adapter serial, NUL-terminated; empty with `has_serial == 0` if the adapter has
-    // none.
+    // Control adapter serial, NUL-terminated; empty with `has_serial == 0` when it serves none.
     char serial[MEDIUS_MAX_SERIAL];
     uint8_t has_serial;
 } MediusPortInfo;
@@ -1174,24 +1125,32 @@ typedef struct MediusMotion {
     int16_t pan;
 } MediusMotion;
 
-// A lock Object: an axis, or a momentary usage (`kind` is `MEDIUS_LOCK_Object_KIND_USAGE`).
-typedef struct MediusLockObject {
-    // A `MEDIUS_LOCK_Object_KIND_*` value.
+// A lock target: an axis (`kind` is `X`/`Y`/`Wheel`/`Pan`) or a momentary usage (`kind` is `Usage`,
+// read `usage`).
+typedef struct MediusLockTarget {
+    // A `MEDIUS_LOCK_TARGET_KIND_*` value.
     uint8_t kind;
     struct MediusUsage usage;
-} MediusLockObject;
+} MediusLockTarget;
 
-// Outcome of `medius_device_transfer`: how and where it ended, and the native reply's length.
+// The real device's reply to `medius_device_transfer`: status, and IN data in `data[0..len]`. A
+// non-OK `status` is a protocol outcome, not a link error, and carries no data.
 typedef struct MediusTransferOutcome {
-    // How the transfer ended: a `MEDIUS_TRANSFER_STATUS_*` value, or a byte no constant names.
+    // One of `MEDIUS_TRANSFER_STATUS_*`, or an unknown status carried through. A byte, not
+    // `MediusTransferStatus`, so it can carry unnamed values; C++ (`enum : uint8_t`) needs a cast
+    // to compare it to one.
     uint8_t status;
-    // Where the transfer ended: a `MEDIUS_TRANSFER_STAGE_*` value, or a byte no constant names.
-    uint8_t stage;
-    // The native reply's length; bytes past `reply_cap` were not written to `reply`.
-    uintptr_t len;
+    // Valid bytes in `data`.
+    uint16_t len;
+    uint8_t data[MEDIUS_MAX_DEV_PAYLOAD];
 } MediusTransferOutcome;
 
-// A rewrite rule, keyed by `(class, id, direction, match, mask)`.
+// A rewrite rule (§3.14), keyed by `(class, id, direction, match, mask)`.
+//
+// `match_bytes[0..match_len]` and `mask[0..mask_len]` are the masked head compare: equal lengths,
+// and an empty match matches every packet on the address. `payload[0..payload_len]` is the payload
+// for actions that carry one; `offset` is where a `Patch`/`ReplyPatch` writes.
+// `medius_device_query_rewrite_entry` reads back this shape, so a read rule replays as a set.
 typedef struct MediusRewriteRule {
     // One of `MEDIUS_REWRITE_CLASS_*`. A byte, not `MediusRewriteClass`, so the boundary can
     // validate it; C++ (`enum : uint8_t`) needs a cast to assign it to one.
@@ -1204,7 +1163,7 @@ typedef struct MediusRewriteRule {
     // One of `MEDIUS_REWRITE_ACTION_*`. A byte, not `MediusRewriteAction`, so the boundary can
     // validate it; C++ needs a cast to assign it to one.
     uint8_t action;
-    // Where a `MEDIUS_REWRITE_ACTION_PATCH`/`_REPLY_PATCH` writes; other actions ignore it.
+    // Where a `Patch`/`ReplyPatch` writes; other actions ignore it.
     uint16_t offset;
     // Valid bytes in `match_bytes` (must equal `mask_len`).
     uint16_t match_len;
@@ -1220,13 +1179,13 @@ typedef struct MediusRewriteRule {
 // One decoded `RESP(REWRITE)` row (§4.17): a rule's address, action and live counters, without its
 // match/mask/payload bytes (read those with `medius_device_query_rewrite_entry`).
 typedef struct MediusRewriteEntry {
-    // One of `MEDIUS_REWRITE_CLASS_*`. A byte, not `MediusRewriteClass`; C++ needs a cast to assign it to one.
+    // One of `MEDIUS_REWRITE_CLASS_*`. A byte, not `MediusRewriteClass`; C++ needs a cast.
     uint8_t class_;
     // Address within the class.
     uint16_t id;
-    // A `MEDIUS_DIRECTION_*` value. A byte, not `MediusDirection`; C++ needs a cast to assign it to one.
+    // A `MEDIUS_DIRECTION_*` value. A byte, not `MediusDirection`; C++ needs a cast.
     uint8_t direction;
-    // One of `MEDIUS_REWRITE_ACTION_*`. A byte, not `MediusRewriteAction`; C++ needs a cast to assign it to one.
+    // One of `MEDIUS_REWRITE_ACTION_*`. A byte, not `MediusRewriteAction`; C++ needs a cast.
     uint8_t action;
     // `match`/`mask` bytes the rule compares.
     uint8_t match_len;
@@ -1234,33 +1193,38 @@ typedef struct MediusRewriteEntry {
     uint16_t offset;
     // Payload bytes the rule carries.
     uint16_t payload_len;
-    // Packets matched as the top-ranked rule since install or last overwrite (saturating). A
-    // `MEDIUS_REWRITE_ACTION_PASS` rule counts too.
+    // Packets matched as the top-ranked rule since install or last overwrite,
+    // `MEDIUS_REWRITE_ACTION_PASS` rules included; saturates.
     uint16_t hits;
 } MediusRewriteEntry;
 
 // Decoded `RESP(REWRITE)` (§4.17): the rewrite table summary in `entries[0..n]`, in installation
-// order. The box picks the most specific matching rule, whatever its order here.
+// order, not the most-specific-first order matches use.
 typedef struct MediusRewriteTable {
-    // The box refused the last new rule or overwrite for lack of room (all 32 entries in use, or
-    // the 2048-byte payload pool full). The next table change or a clear resets it.
+    // The box refused the last new rule or overwrite for room: all 32 entries used, or the
+    // 2048-byte payload pool full. The next table change or clear resets it.
     uint8_t table_full;
-    // Bumps on a table change. A reset, detach, link loss, re-clone or the opt-in going off
-    // returns it to 0.
+    // Bumps on a table change; reset, detach, link loss, re-clone or opt-in off return it to 0.
     uint8_t generation;
     // Valid entries in `entries`.
     uint16_t n;
     struct MediusRewriteEntry entries[MEDIUS_MAX_REWRITE_ENTRIES];
 } MediusRewriteTable;
 
-// A descriptor patch, keyed by `(section, cfg, index, offset)`.
+// A descriptor patch (§3.14), keyed by `(section, cfg, index, offset)`.
+//
+// `bytes[0..len]` overwrites the descriptor from `offset`; `len` 0 removes the patch at that key.
+// An overwrite moves the patch to the end of the set unless it already holds those bytes. Every
+// section but `String` keeps the descriptor's length. `medius_device_query_patch_entry` reads back
+// this shape, so a read patch replays as a set.
 typedef struct MediusPatch {
     // One of `MEDIUS_PATCH_SECTION_*`. A byte, not `MediusPatchSection`, so the boundary can
     // validate it; C++ (`enum : uint8_t`) needs a cast to assign it to one.
     uint8_t section;
-    // Configuration index for `MEDIUS_PATCH_SECTION_CONFIG`/`_REPORT`, not `bConfigurationValue`.
+    // Configuration index for `Config`/`Report`: 0 is the first configuration, not
+    // `bConfigurationValue`.
     uint8_t cfg;
-    // Interface or string index, for `MEDIUS_PATCH_SECTION_REPORT`/`_STRING`.
+    // Interface or string index, for `Report`/`String`.
     uint8_t index;
     // Byte offset in the descriptor where the overwrite starts.
     uint16_t offset;
@@ -1272,7 +1236,7 @@ typedef struct MediusPatch {
 // One decoded `RESP(PATCHES)` row (§4.17): a stored patch's key and length, without its bytes
 // (read those with `medius_device_query_patch_entry`).
 typedef struct MediusPatchEntry {
-    // One of `MEDIUS_PATCH_SECTION_*`. A byte, not `MediusPatchSection`; C++ needs a cast to assign it to one.
+    // One of `MEDIUS_PATCH_SECTION_*`. A byte, not `MediusPatchSection`; C++ needs a cast.
     uint8_t section;
     // Configuration index.
     uint8_t cfg;
@@ -1286,35 +1250,40 @@ typedef struct MediusPatchEntry {
 
 // Decoded `RESP(PATCHES)` (§4.17): the stored patch set in `entries[0..n]` plus its apply state.
 typedef struct MediusPatchSet {
-    // The clone serves a non-empty patched set: the one it was presented with. A later store
-    // leaves it alone until the next presentation.
+    // The clone serves a non-empty patched set; a later store leaves it alone until the clone is
+    // next presented.
     uint8_t applied;
     // The stored set differs from the served one in patches, bytes or order: not applied yet,
     // changed or emptied since, refused, or held back with the opt-in off.
     uint8_t pending;
-    // The stored set failed a check at the last presentation and is unchanged since, so the clone
-    // serves the descriptors unpatched. The failed check is a clone check, or a consistency check
-    // the unpatched descriptors pass (a descriptor's length or type fields, `bcdUSB` >=0x0201 with
-    // no BOS, a HID `wDescriptorLength`, an interrupt-IN `wMaxPacketSize` smaller than the
-    // report).
+    // When last presented, the stored set failed a check the unpatched descriptors pass (a clone
+    // check, or a consistency check: descriptor length or type fields, `bcdUSB` with no BOS, a HID
+    // `wDescriptorLength`, an interrupt-IN `wMaxPacketSize`) and is unchanged since, so the device
+    // is served unpatched.
     uint8_t refused;
-    // The box refused the last new patch or overwrite for lack of room (16 entries in use, or the
-    // 1024-byte pool full). The next set change or a clear resets it.
+    // The box refused the last new patch or overwrite for room: 16 entries used, or the 1024-byte
+    // pool full. The next set change or clear resets it.
     uint8_t table_full;
     // Valid entries in `entries`.
     uint16_t n;
     struct MediusPatchEntry entries[MEDIUS_MAX_PATCH_ENTRIES];
 } MediusPatchSet;
 
-// One field transform: an `op`, the `source` field it reads and the `dest` field it writes.
+// One field transform (§3.15): an `op`, the `source` field it reads and the `dest` field it
+// writes.
+//
+// `source` and `dest` are `MediusLockTarget`s (an axis `kind`, or `Usage` with `usage` read):
+// transforms address the lock-target field space. To weigh or reverse a field, use
+// `medius_device_scale`, whose percent is signed. `medius_device_query_transforms` reads back this
+// shape, so a read entry replays as a set.
 typedef struct MediusTransform {
     // One of `MEDIUS_TRANSFORM_OP_*`. A byte, not `MediusTransformOp`, so the boundary can
     // validate it; C++ (`enum : uint8_t`) needs a cast to assign it to one.
     uint8_t op;
     // The field read.
-    struct MediusLockObject source;
+    struct MediusLockTarget source;
     // The field written.
-    struct MediusLockObject dest;
+    struct MediusLockTarget dest;
 } MediusTransform;
 
 // Decoded `RESP(TRANSFORMS)` (§4.18): the transform table in `entries[0..n]`, in installation
@@ -1360,11 +1329,11 @@ typedef struct MediusHealth {
     uint8_t lock_on;
     uint8_t catch_on;
     uint8_t kbd_attached;
-    // The rewrite-rule table is non-empty.
+    // The rewrite-rule table (§3.14) is non-empty (v3.4.0).
     uint8_t rewrite_on;
-    // The clone serves a patched descriptor set.
+    // The clone serves a patched descriptor set (§3.14) (v3.4.0).
     uint8_t patch_on;
-    // A field transform is active.
+    // A field transform is active (v3.4.0).
     uint8_t transform_on;
 } MediusHealth;
 
@@ -1397,7 +1366,7 @@ typedef struct MediusCaps {
     uint8_t kbd_change_driven;
 } MediusCaps;
 
-// Native report rate measured off the live report stream, and the clone's poll period.
+// The live native report rate and clone poll period.
 typedef struct MediusRate {
     uint16_t native_period_us;
     uint16_t poll_period_us;
@@ -1406,9 +1375,16 @@ typedef struct MediusRate {
 } MediusRate;
 
 // Box-side delivery and telemetry counters.
+//
+// Narrowed fields saturate rather than wrap. The three drop counters are full width and do not
+// saturate, so a count keeps rising while loss continues.
+//
+// `tx_drops`, `link_rx_drops` and `host_rx_drops` are lost player input and should read 0.
+// `relay_drops` carries no input and is expected under load.
 typedef struct MediusStats {
     uint32_t inject_emits;
-    // Input reports never emitted to the game PC; should stay 0.
+    // Reports the clone's TX queue could not hold: player input the game PC never saw. Should
+    // stay 0.
     uint16_t tx_drops;
     uint16_t tx_merges;
     uint8_t tx_maxdepth;
@@ -1416,38 +1392,38 @@ typedef struct MediusStats {
     uint16_t wakeups;
     uint16_t reset_count;
     uint16_t config_count;
-    // Input-carrying frames the device chip could not take off the inter-chip link: each a mouse
-    // report or injected delta never emitted. Should stay 0.
+    // Input-carrying frames the device chip could not take off the inter-chip link: a mouse report
+    // or injected delta that never reached the wire. Should stay 0.
     uint32_t link_rx_drops;
     // The same count for the host chip, relayed over the link.
     uint32_t host_rx_drops;
-    // Relayed traffic and commands that went no further, never native input.
+    // Relayed-stream back-pressure, either direction: a vendor IN packet the PC is not draining,
+    // or an OUT packet past the relay's one-per-frame ceiling. Expected under load; no player
+    // input is lost.
     uint32_t relay_drops;
-    // Times the box released host-set session state. 0 at boot; wraps, so compare for inequality.
+    // Times the box released host-set session state; 0 at boot. Wraps, so compare for inequality.
     uint16_t session;
-    // Restarts of the host chip since the device chip booted.
-    uint16_t host_restarts;
 } MediusStats;
 
-// One entry in a decoded `RESP(LOCKS)`: the locked Object and which edges are locked.
+// One entry in a decoded `RESP(LOCKS)`: the locked target and which edges are locked.
 typedef struct MediusLockEntry {
-    struct MediusLockObject Object;
+    struct MediusLockTarget target;
     bool is_blanket;
-    // A `MEDIUS_DIRECTION_*` value: the direction of the Object this entry weighs. A byte, not
+    // A `MEDIUS_DIRECTION_*` value: the direction of the target this entry weighs. A byte, not
     // `MediusDirection`, so the boundary can validate it; C++ (`enum : uint8_t`) needs a cast to
     // assign it to one.
     uint8_t direction;
-    // Percent of the native value kept: 0 blocks, 100 passes, >100 amplifies, and a negative scale
-    // reverses what it keeps. A momentary usage carries one bit, so the box stores a block or a
-    // pass and never reports a value between.
+    // Percent of the physical value kept: 0 blocks, 100 passes, above 100 amplifies, negative
+    // reverses what it keeps. A momentary usage carries one bit, so the box stores the block or
+    // pass it amounts to and reports nothing between.
     //
-    // This is the figure the box applies, which can differ from the one sent. In
-    // `MEDIUS_BEARING_MODE_VECTOR` one relative scale (the lower of X's and Y's) governs both
-    // axes, and both relative entries carry it.
+    // The scale the box applies, which can differ from the one sent: in
+    // `MEDIUS_BEARING_MODE_VECTOR` one relative scale, the lower of X's and Y's, governs both axes
+    // and both relative entries carry it.
     int16_t scale;
 } MediusLockEntry;
 
-// The active locks: `entries[0..n]`. Use `medius_locks_is_locked` to test a Object/direction.
+// The active locks: `entries[0..n]`. Use `medius_locks_is_locked` to test a target/direction.
 typedef struct MediusLocks {
     uint16_t n;
     struct MediusLockEntry entries[MEDIUS_MAX_LOCKS];
@@ -1458,10 +1434,10 @@ typedef struct MediusClockEstimate {
     // The host chip's clock minus the device chip's, in microseconds.
     int32_t offset_us;
     // Relative crystal drift in parts per billion, or `MEDIUS_CLOCK_RATE_NONE` when the box has
-    // fitted none (as on a link too busy for enough clean exchanges). A fitted 0 means the
-    // crystals match.
+    // fitted none, as on a link too busy for enough clean exchanges. A fitted 0 means the crystals
+    // match.
     int32_t rate_ppb;
-    // Best round trip in the window; the offset is good to ~half of it.
+    // Best round trip in the window; the offset is good to about half of it.
     uint16_t delay_us;
     // Estimate age, or `MEDIUS_CLOCK_AGE_NONE` before the first estimate. An unmeasured offset
     // reads 0, and applying it would shift every cross-domain stamp.
@@ -1471,16 +1447,26 @@ typedef struct MediusClockEstimate {
 // A CATCH class: a `MEDIUS_CATCH_CLASS_*` value.
 typedef uint8_t MediusCatchClass;
 
-// One CATCH subscription entry; build with a `medius_catch_filter_*` helper.
+// One CATCH subscription entry: what to observe, which direction, and how much of each packet to
+// keep. Build with a `medius_catch_filter_*` helper.
+//
+// Each event resolves to its most specific matching entry, which supplies `capture`: an exact
+// `(class, id)` outranks a class blanket, which outranks the everything filter, and a named
+// direction outranks `Both`. The wildcards are sentinels: `class = MEDIUS_CATCH_CLASS_ANY` matches
+// every class and `id = MEDIUS_CATCH_ID_ANY` every id within one. The wildcard class with a real
+// id addresses nothing and is refused.
 typedef struct MediusCatchFilter {
     // One of `MEDIUS_CATCH_CLASS_*`, or `MEDIUS_CATCH_CLASS_ANY`.
     MediusCatchClass class_;
     // The class-specific id, or `MEDIUS_CATCH_ID_ANY`.
     uint16_t id;
-    // A `MEDIUS_DIRECTION_*` value: press/release edge, delta sign, or IN/OUT on traffic classes.
+    // A `MEDIUS_DIRECTION_*` value: press/release edge on momentary classes, delta sign on axes,
+    // IN (`Positive`) / OUT (`Negative`) on traffic classes. An unnamed byte is refused at
+    // subscribe time. A byte, not `MediusDirection`, so the boundary can validate it; C++ (`enum :
+    // uint8_t`) needs a cast to assign it to one.
     uint8_t direction;
-    // Bytes kept per event; 0 keeps the whole packet. Traffic classes only: an input class carries
-    // no packet, so a non-zero capture on one is refused at subscribe time.
+    // Bytes kept per event; 0 keeps the whole packet. Traffic classes only: a non-zero capture on
+    // an input class, which carries no packet, is refused at subscribe time.
     uint8_t capture;
 } MediusCatchFilter;
 
@@ -1516,7 +1502,7 @@ typedef struct MediusEmitPaceStatus {
     MediusEmitMode mode;
     uint16_t fixed_hz;
     uint16_t resolved_hz;
-    // Requested forced poll rate, in Hz; 0 keeps the native interval.
+    // Requested forced wire rate, in Hz; 0 keeps the native interval.
     uint16_t force_hz;
     // What the clone's input endpoints advertise now, in Hz; 0 = no clone.
     uint16_t advertised_hz;
@@ -1526,29 +1512,29 @@ typedef struct MediusEmitPaceStatus {
 
 // The configured bearing: what `MEDIUS_DIRECTION_WITH` / `_AGAINST` are measured against.
 typedef struct MediusBearing {
-    // How long, in ms, the last injected delta's direction stays the bearing. 0 = off: the
-    // relative directions are inert whatever their scale.
+    // How long, in ms, the last injected delta's direction stays the bearing. 0 = never, leaving
+    // the relative directions inert whatever their scale.
     uint16_t window_ms;
     MediusBearingMode mode;
 } MediusBearing;
 
-// Render mode, whether native motion is rendered, and whether the real device's profile is
+// Render mode, whether native motion goes through it, and whether the attached device's profile is
 // learned.
 typedef struct MediusRenderStatus {
     MediusRenderMode mode;
     // 1 when the model renders native motion, 0 when it is relayed.
     uint8_t full;
-    // 1 once the box has learned the real device's profile; nothing renders before that.
+    // 1 once the box has learned the attached device's profile; nothing renders before that.
     uint8_t ready;
 } MediusRenderStatus;
 
 // Injection spread: percent of the host's command interval, and the span the box releases across.
 typedef struct MediusSpreadStatus {
-    // Percent of the learned command interval. 0 is off; >100 overlaps.
+    // Percent of the learned command interval. 0 is off; above 100 overlaps.
     uint16_t percent;
-    // Release span in microseconds. 0 while `percent` is 0, until the box learns the host's
-    // command period, and until the two chips agree which one holds the motion. While 0, the whole
-    // delta is emitted on the next report.
+    // Release span in microseconds. 0 until the box learns the host's command period, while
+    // `percent` is 0, and before the box settles where motion is held; the whole delta then goes
+    // out on the next report.
     uint32_t span_us;
 } MediusSpreadStatus;
 
@@ -1562,16 +1548,6 @@ typedef struct MediusCountersSnapshot {
     uint64_t restarts;
 } MediusCountersSnapshot;
 
-// The detail of a `MEDIUS_STATUS_ERR_UPDATE`: the update op the box refused and its status.
-typedef struct MediusUpdateError {
-    // The op: 0 begin, 1 data, 2 end, 3 abort, 4 activate.
-    uint8_t op;
-    // The update status byte (protocol §4.16), such as 0x1B for a chip on probation.
-    uint8_t status;
-    // The status argument; what it holds depends on the status (§4.16).
-    uint32_t arg;
-} MediusUpdateError;
-
 // A keyboard key as a HID Keyboard/Keypad usage; modifiers are `0xE0..=0xE7`.
 typedef uint8_t MediusKey;
 
@@ -1580,10 +1556,12 @@ typedef uint16_t MediusMediaKey;
 
 // One held-usage snapshot: every held usage of one class in `usages[0..n]`.
 typedef struct MediusUsageEvent {
-    // The snapshot's class, a `MEDIUS_CLASS_*` value; set even when `n == 0` (the snapshot for the
-    // release of the last held usage).
+    // The snapshot's class, a `MEDIUS_CLASS_*` value; set even when `n == 0`, the snapshot for the
+    // last held usage's release.
     uint8_t class_;
-    // A `MEDIUS_DIRECTION_*` value: the edge that produced this snapshot.
+    // A `MEDIUS_DIRECTION_*` value: the edge that produced this snapshot, the subscribed set
+    // growing (`Positive`) or shrinking (`Negative`). A byte, not `MediusDirection`, so the
+    // boundary can validate it; C++ (`enum : uint8_t`) needs a cast to assign it to one.
     uint8_t direction;
     uint16_t n;
     struct MediusUsage usages[MEDIUS_MAX_USAGES];
@@ -1597,10 +1575,12 @@ typedef struct MediusTrafficEvent {
     MediusCatchClass class_;
     // Endpoint address, interface number, or endpoint number, per the class.
     uint16_t id;
-    // A `MEDIUS_DIRECTION_*` value: `MEDIUS_DIRECTION_POSITIVE` is IN, `_NEGATIVE` is OUT.
+    // A `MEDIUS_DIRECTION_*` value: `Positive` is IN (device to PC), `Negative` is OUT. A byte,
+    // not `MediusDirection`, so the boundary can validate it; C++ (`enum : uint8_t`) needs a cast
+    // to assign it to one.
     uint8_t direction;
     // Class-specific; read it with `medius_traffic_event_control_status`, `..._rule_acted`,
-    // `..._bus_event`, `..._transfer_status`, `..._zlp` or `..._bulk_end_of_transfer`.
+    // `..._bus_event`, `..._transfer_status` or the bulk accessors.
     uint8_t flags;
     // The packet's length before `capture` truncated it.
     uint16_t true_len;
@@ -1613,11 +1593,11 @@ typedef struct MediusTrafficEvent {
 typedef struct MediusBusEvent {
     MediusBusEventKind kind;
     uint8_t configuration;
-    uint8_t interface_num;
+    uint8_t interface;
     uint8_t alt;
 } MediusBusEvent;
 
-// One relative-axis catch event: native motion at the merge point, before lock suppression or
+// One relative-axis catch event: physical motion at the merge point, before lock suppression or
 // injection.
 typedef struct MediusMotionEvent {
     // Relative X this report (right positive).
@@ -1632,18 +1612,18 @@ typedef struct MediusMotionEvent {
 
 // The populated arm of a [`MediusCatchEvent`]; read the field matching the event's `kind`.
 typedef union MediusCatchEventData {
-    MediusMotionEvent motion;
-    MediusUsageEvent usages;
-    MediusTrafficEvent traffic;
+    struct MediusMotionEvent motion;
+    struct MediusUsageEvent usages;
+    struct MediusTrafficEvent traffic;
 } MediusCatchEventData;
 
 // One catch-stream event. Read `data.motion` / `data.usages` / `data.traffic` per `kind`.
 typedef struct MediusCatchEvent {
     MediusCatchEventKind kind;
-    // Stamp in the `clock` chip's microseconds. That box-local clock is unrelated to this
-    // machine's, so compare only within one domain. It wraps every ~71.6 minutes and restarts at 0
-    // when that chip reboots. A value below the previous one is a wrap, reboot or domain change,
-    // and the delta is meaningless.
+    // Stamp in the `clock` chip's microseconds: a box-local clock unrelated to this machine's, so
+    // compare only within one domain. Wraps every ~71.6 minutes and restarts at 0 when that chip
+    // reboots: a value below the previous one is a wrap, reboot or domain change, and the delta is
+    // meaningless.
     uint32_t ts_us;
     // Which chip's clock stamped `ts_us`.
     MediusClockDomain clock;
@@ -1656,17 +1636,17 @@ typedef struct MediusInputEvent {
     MediusInputKind kind;
     // The report's arrival stamp, in the `clock` chip's microseconds.
     uint32_t ts_us;
-    // Which chip's clock stamped it; always `MEDIUS_CLOCK_DOMAIN_HOST_CHIP` for native input.
+    // Which chip's clock stamped it; always `HostChip` for physical input.
     MediusClockDomain clock;
-    // The usage this is an edge on; unset for `MEDIUS_INPUT_KIND_MOTION`.
+    // The usage this is an edge on; unset for `Motion`.
     struct MediusUsage usage;
-    // Relative X this report (right positive); 0 unless `kind` is `MEDIUS_INPUT_KIND_MOTION`.
+    // Relative X this report (right positive); 0 unless `kind` is `Motion`.
     int16_t dx;
-    // Relative Y this report (down positive); 0 unless `kind` is `MEDIUS_INPUT_KIND_MOTION`.
+    // Relative Y this report (down positive); 0 unless `kind` is `Motion`.
     int16_t dy;
-    // Wheel delta this report (up positive); 0 unless `kind` is `MEDIUS_INPUT_KIND_MOTION`.
+    // Wheel delta this report (up positive); 0 unless `kind` is `Motion`.
     int16_t dz;
-    // AC Pan delta this report (right positive); 0 unless `kind` is `MEDIUS_INPUT_KIND_MOTION`.
+    // AC Pan (horizontal-scroll) delta this report (right positive); 0 unless `kind` is `Motion`.
     int16_t pan;
 } MediusInputEvent;
 
@@ -1871,8 +1851,8 @@ MediusStatus medius_clip_frame_wheel(struct MediusClipFrame *f, int16_t dz);
 MediusStatus medius_clip_frame_pan(struct MediusClipFrame *f, int16_t dpan);
 
 // Add an edge on any usage with an explicit `action`. `action` takes a `MEDIUS_ACTION_*` constant;
-// any other value is `MEDIUS_STATUS_ERR_INVALID_ARG`. `medius_clip_append` refuses a frame with
-// more than `MEDIUS_CLIP_EDGES_MAX` edges (`MEDIUS_STATUS_ERR_CLIP_FRAME_COUNT`).
+// any other value is `MEDIUS_STATUS_ERR_INVALID_ARG`. `medius_clip_append` refuses a frame past
+// `MEDIUS_CLIP_EDGES_MAX` edges with `MEDIUS_STATUS_ERR_CLIP_FRAME_COUNT`.
 MediusStatus medius_clip_frame_edge(struct MediusClipFrame *f,
                                     struct MediusUsage usage,
                                     uint8_t action);
@@ -1880,16 +1860,16 @@ MediusStatus medius_clip_frame_edge(struct MediusClipFrame *f,
 // Add an edge pressing a usage (button, key, or media).
 MediusStatus medius_clip_frame_press(struct MediusClipFrame *f, struct MediusUsage usage);
 
-// Add an edge soft-releasing a usage: clears the injected press; a hold on the real device stays.
+// Add an edge soft-releasing a usage: clears the injected press, leaving a physical hold.
 MediusStatus medius_clip_frame_release(struct MediusClipFrame *f, struct MediusUsage usage);
 
-// Add an edge force-releasing a usage, masking a hold on the real device too.
+// Add an edge force-releasing a usage, masking a physical hold too.
 MediusStatus medius_clip_frame_force_release(struct MediusClipFrame *f, struct MediusUsage usage);
 
 // Add a raw report as `medius_device_raw` sends one: `bytes[0..len]` verbatim on endpoint number
 // `ep_num` in `dir`. `dir` takes a `MEDIUS_DIRECTION_*` constant; any other value is
 // `MEDIUS_STATUS_ERR_INVALID_ARG`. `medius_clip_append` checks the rest: a direction neither IN
-// nor OUT, and a frame with more than `MEDIUS_CLIP_RAW_MAX` raw reports
+// nor OUT, and a frame past `MEDIUS_CLIP_RAW_MAX` raw reports
 // (`MEDIUS_STATUS_ERR_CLIP_FRAME_COUNT`). The box plays it only with the imperfect-clone opt-in
 // on.
 MediusStatus medius_clip_frame_raw(struct MediusClipFrame *f,
@@ -1898,15 +1878,18 @@ MediusStatus medius_clip_frame_raw(struct MediusClipFrame *f,
                                    const uint8_t *bytes,
                                    uintptr_t len);
 
-// Add a control transfer as `medius_device_transfer` runs one, with a 4 s timeout.
+// Add a control transfer against the real device, as `medius_device_transfer` runs one.
+// `out_data[0..out_len]` is the OUT data stage: `setup.length` bytes for OUT, none for IN, checked
+// by `medius_clip_append`. The reply arrives as a `MEDIUS_CATCH_CLASS_CLIP_TRANSFER` event. The
+// box runs it only with the imperfect-clone opt-in on.
 MediusStatus medius_clip_frame_transfer(struct MediusClipFrame *f,
                                         uint8_t ep,
                                         struct MediusSetup setup,
                                         const uint8_t *out_data,
                                         uintptr_t out_len);
 
-// Ring bytes the frame takes; `medius_clip_append` accepts <= `MEDIUS_CLIP_ENTRY_MAX`. 0 for a
-// null frame.
+// Ring bytes the frame takes; `medius_clip_append` accepts at most `MEDIUS_CLIP_ENTRY_MAX`. 0 for
+// a null frame.
 uintptr_t medius_clip_frame_byte_len(const struct MediusClipFrame *f);
 
 // A new empty clip-entry builder, owned by the caller; free with `medius_clip_builder_free`.
@@ -1937,10 +1920,10 @@ MediusStatus medius_clip_builder_pan(struct MediusClipBuilder *b, int16_t dpan);
 // A frame pressing a usage (button, key, or media).
 MediusStatus medius_clip_builder_press(struct MediusClipBuilder *b, struct MediusUsage usage);
 
-// A frame soft-releasing a usage: clears the injected press; a hold on the real device stays.
+// A frame soft-releasing a usage: clears the injected press, leaving a physical hold.
 MediusStatus medius_clip_builder_release(struct MediusClipBuilder *b, struct MediusUsage usage);
 
-// A frame force-releasing a usage, masking a hold on the real device too.
+// A frame force-releasing a usage, masking a physical hold too.
 MediusStatus medius_clip_builder_force_release(struct MediusClipBuilder *b,
                                                struct MediusUsage usage);
 
@@ -1974,7 +1957,13 @@ MediusStatus medius_device_clip(struct MediusDevice *dev, struct MediusClip **ou
 // Free a clip handle. Null is a no-op.
 void medius_clip_free(struct MediusClip *clip);
 
-// Append the builder's entries to the ring as whole-entry frames; a refusal sends nothing.
+// Append the builder's entries to the ring as whole-entry frames, each with the next append
+// sequence. Every entry is checked before the first frame goes out, so a refusal sends nothing: a
+// frame past `MEDIUS_CLIP_EDGES_MAX` edges or `MEDIUS_CLIP_RAW_MAX` raw reports
+// (`MEDIUS_STATUS_ERR_CLIP_FRAME_COUNT`), one encoding past `MEDIUS_CLIP_ENTRY_MAX` bytes
+// (`..._CLIP_FRAME_TOO_LONG`), a raw report whose direction is neither IN nor OUT
+// (`..._RAW_DIRECTION`, or `..._RELATIVE_DIRECTION` for the bearing-relative pair), or a transfer
+// whose data disagrees with its setup packet (`..._CLIP_TRANSFER_DATA`).
 MediusStatus medius_clip_append(struct MediusClip *clip, const struct MediusClipBuilder *builder);
 
 // Set the autolock scope: the input groups `scope` points at (NULL / 0 = none). Set before the first
@@ -1991,8 +1980,7 @@ MediusStatus medius_clip_set_loop(struct MediusClip *clip, uint8_t on);
 MediusStatus medius_clip_set_retain(struct MediusClip *clip,
                                     uint8_t on);
 
-// Make clip motion ride native reports; with 0 (the default) it is emitted at once. While rendering is
-// on with a profile armed, this applies to wheel and pan only.
+// Make the clip's motion wait to ride a native report (0 = the box's own clock, the default); only its wheel and pan while rendering is on with a profile armed.
 MediusStatus medius_clip_set_ride(struct MediusClip *clip,
                                   uint8_t on);
 
@@ -2005,17 +1993,17 @@ MediusStatus medius_clip_bind(struct MediusClip *clip, struct MediusClipTrigger 
 // value is `MEDIUS_STATUS_ERR_INVALID_ARG`.
 MediusStatus medius_clip_unbind(struct MediusClip *clip, struct MediusUsage usage, uint8_t edge);
 
-// Add or overwrite a packet trigger: a matching packet fires its action on the box's next tick,
-// with no host round trip. Binding a held key overwrites it. `trigger->class_` takes a
+// Add or overwrite a packet trigger: a packet `trigger` matches fires its action on the box's next
+// tick, with no host round trip. Binding a held key overwrites it. `trigger->class_` takes a
 // traffic `MEDIUS_CATCH_CLASS_*` constant, `trigger->direction` a `MEDIUS_DIRECTION_*` one and
 // `trigger->action` a `MEDIUS_CLIP_ACTION_*` one; any other value is
 // `MEDIUS_STATUS_ERR_INVALID_ARG`.
 //
-// A trigger the box would refuse gives `MEDIUS_STATUS_ERR_CLIP_PACKET_TRIGGER` before anything is
+// A trigger the box would refuse is `MEDIUS_STATUS_ERR_CLIP_PACKET_TRIGGER` before anything is
 // sent, and `medius_last_error_message` says why:
 //
 // - class `MEDIUS_CATCH_CLASS_BUS` or `_CLIP_TRANSFER`;
-// - a `match_len` over `MEDIUS_MAX_PKT_MATCH`, or not equal to `mask_len`;
+// - a `match_len` past `MEDIUS_MAX_PKT_MATCH`, or unlike `mask_len`;
 // - a direction the class never carries: `NEGATIVE` (OUT) on `HID_IN` or `EMIT`, `POSITIVE` (IN) on
 //   `HID_OUT`;
 // - a match bit outside its mask, which no packet can equal;
@@ -2024,15 +2012,14 @@ MediusStatus medius_clip_unbind(struct MediusClip *clip, struct MediusUsage usag
 // - `once_per_run` without one stream (a class other than `CONTROL`, a concrete `id`, and `POSITIVE`
 //   or `NEGATIVE`), without match bytes past its selector, or with no masked bit in them.
 //
-// A bearing-relative direction gives `MEDIUS_STATUS_ERR_RELATIVE_DIRECTION`. Match and mask are
-// sent as given, so the key this trigger names is the key the box holds.
+// A bearing-relative direction is `MEDIUS_STATUS_ERR_RELATIVE_DIRECTION`. Match and mask go to the
+// box as given, so the key this trigger names is the key the box holds.
 //
 // Three checks happen only on the box: a consuming trigger needs
-// `medius_device_allow_imperfect_clones`, the set holds at most `MEDIUS_CLIP_PKT_TRIG_MAX`
-// triggers, and their match bytes share a `MEDIUS_CLIP_PKT_MATCH_POOL`-byte pool. A refused bind
-// leaves the set as it was: a new key is not held, and a held key keeps its previous trigger,
-// action and flags. To confirm a bind, compare what `medius_clip_query_config` reads back with
-// what was bound.
+// `medius_device_allow_imperfect_clones`, the set holds `MEDIUS_CLIP_PKT_TRIG_MAX` triggers, and
+// their match bytes share a `MEDIUS_CLIP_PKT_MATCH_POOL`-byte pool. A refused bind leaves the set
+// as it was: a new key is not held, and a held key keeps its previous trigger, action and flags.
+// To confirm a bind, compare what `medius_clip_query_config` reads back with what was bound.
 MediusStatus medius_clip_bind_packet(struct MediusClip *clip,
                                      const struct MediusClipPacketTrigger *trigger);
 
@@ -2069,13 +2056,14 @@ MediusStatus medius_clip_clear(struct MediusClip *clip);
 // Finalize a retained clip: fix its end so it can replay and loop.
 MediusStatus medius_clip_finalize(struct MediusClip *clip);
 
-// Whether the box dropped the clip appended since the last `medius_clip_clear` (the device chip
-// restarted, the box released the session, or a reconnect found the clip gone). Goes true once the
-// box can take a reload; the next append or clear resets it.
+// Whether the box dropped the clip appended since the last `medius_clip_clear`: its device chip
+// restarted, the box released the session, or a reconnect found it gone. Set once the box takes a
+// reload again, and reset by the next append or clear.
 bool medius_clip_lost(const struct MediusClip *clip);
 
-// Query the ring depth, progress, and playback counters.
-MediusStatus medius_clip_query_status(struct MediusClip *clip, struct MediusClipStatus *out);
+// Query the ring depth, progress, and playback counters; recover a `Faulted` state with `medius_clip_clear`.
+MediusStatus medius_clip_query_status(struct MediusClip *clip,
+                                      struct MediusClipStatus *out);
 
 // Query the clip configuration: autolock scope, loop/retain, finalized, and both trigger kinds.
 MediusStatus medius_clip_query_config(struct MediusClip *clip, struct MediusClipSettings *out);
@@ -2084,19 +2072,13 @@ MediusStatus medius_clip_query_config(struct MediusClip *clip, struct MediusClip
 MediusStatus medius_device_open(const char *path,
                                 struct MediusDevice **out);
 
-// Open the box at serial `path` to update it, on any control protocol from 5 on.
-MediusStatus medius_device_open_for_update(const char *path, struct MediusDevice **out);
-
-// Whether this handle reaches only the update path; false for a null handle.
-bool medius_device_is_update_only(const struct MediusDevice *dev);
-
 // Discover the first medius box by USB id, open it, handshake, and write the handle to `*out`.
 MediusStatus medius_device_find(struct MediusDevice **out);
 
 // Clone a handle to the same reference-counted connection; free each clone.
 struct MediusDevice *medius_device_clone(const struct MediusDevice *dev);
 
-// Free a device handle (null is a no-op). Freeing the last clone joins the background threads.
+// Free a device handle; joins the background threads when the last clone drops, null is a no-op.
 void medius_device_free(struct MediusDevice *dev);
 
 // Enumerate medius serial ports into `out` (up to `cap`); writes the total to `*out_total` and returns the number written.
@@ -2104,25 +2086,26 @@ uintptr_t medius_find_ports(struct MediusPortInfo *out,
                             uintptr_t cap,
                             uintptr_t *out_total);
 
-// Enumerate every connected box no other process holds into `out`; writes the total to `*out_total` and returns the number written.
+// Enumerate every connected box into `out` (up to `cap`), reading each in turn; writes the total to `*out_total` and returns the number written. A box on another control protocol is listed with `has_device` 0.
 uintptr_t medius_list(struct MediusBoxInfo *out,
                       uintptr_t cap,
                       uintptr_t *out_total);
 
-// Open the box whose identity matches `id` (device-chip MAC hex or CH343 serial).
-MediusStatus medius_device_open_by_id(const char *id, struct MediusDevice **out);
+// Open the box whose identity matches `id` (device MAC hex or CH343 serial), handshake, and write the handle to `*out`. `MEDIUS_STATUS_ERR_BAD_PROTO_VER` when that box speaks another control protocol.
+MediusStatus medius_device_open_by_id(const char *id,
+                                      struct MediusDevice **out);
 
-// Open the first box whose clone is a mouse, handshake, and write the handle to `*out`.
+// Open the first box whose clone is a mouse, handshake, and write the handle to `*out`. `MEDIUS_STATUS_ERR_BAD_PROTO_VER` when no other box clones a mouse and a box on another control protocol (clone unread) is connected.
 MediusStatus medius_device_find_mouse_box(struct MediusDevice **out);
 
-// Open the first box whose clone is a keyboard, handshake, and write the handle to `*out`.
+// Open the first box whose clone is a keyboard, handshake, and write the handle to `*out`. `MEDIUS_STATUS_ERR_BAD_PROTO_VER` when no other box clones a keyboard and a box on another control protocol (clone unread) is connected.
 MediusStatus medius_device_find_keyboard_box(struct MediusDevice **out);
 
 MediusStatus medius_device_move_rel(struct MediusDevice *dev, int16_t dx, int16_t dy);
 
 MediusStatus medius_device_wheel(struct MediusDevice *dev, int16_t delta);
 
-// A cursor move that bypasses movement riding, emitted on the next mouse report.
+// A cursor move that bypasses movement riding, sent on the box's next mouse report.
 MediusStatus medius_device_move_rel_now(struct MediusDevice *dev, int16_t dx, int16_t dy);
 
 // A wheel move that bypasses movement riding.
@@ -2154,22 +2137,43 @@ MediusStatus medius_device_inject(struct MediusDevice *dev,
                                   struct MediusUsage input,
                                   uint8_t action);
 
-// Press a usage (`MEDIUS_ACTION_PRESS`).
+// Press a usage (`Action::Press`).
 MediusStatus medius_device_press(struct MediusDevice *dev, struct MediusUsage input);
 
-// Soft-release a usage: clear an injected press, leaving a hold on the real device intact.
+// Soft-release a usage: clear an injected press, leaving a physical hold intact.
 MediusStatus medius_device_soft_release(struct MediusDevice *dev, struct MediusUsage input);
 
-// Force-release a usage: mask a hold on the real device too.
+// Force-release a usage: mask a physical hold too.
 MediusStatus medius_device_force_release(struct MediusDevice *dev, struct MediusUsage input);
 
-// Weigh native input on a Object and direction; `scale` is the percent of the native value kept.
+// Weigh physical input on a target and direction. `scale` is the percent of the physical value
+// kept: `MEDIUS_LOCK_SCALE_BLOCK` blocks, `MEDIUS_LOCK_SCALE_PASS` passes, and above that
+// amplifies up to `MEDIUS_LOCK_SCALE_MAX` (2.55x). Lock and unlock are its two ends.
+//
+// A negative percent, down to `MEDIUS_LOCK_SCALE_MIN`, weighs and reverses: `-100` inverts. The
+// slot is picked from the delta's sign before the weigh, so `-100` on `MEDIUS_DIRECTION_POSITIVE`
+// turns rightward input leftward and leaves leftward input alone. Axes only: on a momentary usage,
+// which carries one bit, it is `MEDIUS_STATUS_ERR_LOCK_SCALE_USAGE`. A magnitude out of range is
+// `MEDIUS_STATUS_ERR_LOCK_SCALE_RANGE`.
+//
+// A delta picks up at most two scales, its absolute direction's and its relative direction's, and
+// they multiply. `MEDIUS_DIRECTION_BOTH` writes the scale to the two fixed signs and a full pass
+// to the relative pair, so a `Both` of 50 is 50% with or without a bearing. Name a relative
+// direction to weigh it.
+//
+// `MEDIUS_DIRECTION_WITH` / `_AGAINST` need a live bearing (`medius_device_set_bearing`), which
+// only an axis has; on a button, key or media usage either is
+// `MEDIUS_STATUS_ERR_RELATIVE_DIRECTION`. Any scale below a full pass locks a momentary usage; at
+// or above one unlocks it. A media usage has no edges: it is sent, and `RESP(LOCKS)` reports it,
+// as `MEDIUS_DIRECTION_BOTH` whatever edge is named.
+//
+// `dir` takes a `MEDIUS_DIRECTION_*` constant; any other value is `MEDIUS_STATUS_ERR_INVALID_ARG`.
 MediusStatus medius_device_scale(struct MediusDevice *dev,
-                                 struct MediusLockObject Object,
+                                 struct MediusLockTarget target,
                                  uint8_t dir,
                                  int16_t scale);
 
-// Weigh a whole class blanket (X and Y, wheel, all buttons, all keys, or all media). `what` takes
+// Weigh a whole class blanket (cursor aim, wheel, all buttons, all keys, or all media). `what` takes
 // a `MEDIUS_BLANKET_*` constant and `dir` a `MEDIUS_DIRECTION_*` one; any other value is
 // `MEDIUS_STATUS_ERR_INVALID_ARG`.
 MediusStatus medius_device_scale_all(struct MediusDevice *dev,
@@ -2177,19 +2181,23 @@ MediusStatus medius_device_scale_all(struct MediusDevice *dev,
                                      uint8_t dir,
                                      int16_t scale);
 
-// Lock a Object (axis or usage) on an edge. Buttons, keys and media usages lock alike.
+// Lock a target (axis or usage) on an edge. Buttons, keys and media usages lock alike.
 // `dir` takes a `MEDIUS_DIRECTION_*` constant; any other value is `MEDIUS_STATUS_ERR_INVALID_ARG`.
 MediusStatus medius_device_lock(struct MediusDevice *dev,
-                                struct MediusLockObject Object,
+                                struct MediusLockTarget target,
                                 uint8_t dir);
 
 // Release a lock set by `medius_device_lock`. `dir` takes a `MEDIUS_DIRECTION_*` constant; any other
 // value is `MEDIUS_STATUS_ERR_INVALID_ARG`.
 MediusStatus medius_device_unlock(struct MediusDevice *dev,
-                                  struct MediusLockObject Object,
+                                  struct MediusLockTarget target,
                                   uint8_t dir);
 
-// Lock a whole class blanket (X and Y, wheel, all buttons, all keys, or all media).
+// Lock a whole class blanket (cursor aim, wheel, all buttons, all keys, or all media).
+//
+// `MEDIUS_BLANKET_KEYS` honours the direction: `Positive` blocks press edges only, `Negative`
+// release edges only. `what` takes a `MEDIUS_BLANKET_*` constant and `dir` a `MEDIUS_DIRECTION_*`
+// one; any other value is `MEDIUS_STATUS_ERR_INVALID_ARG`.
 MediusStatus medius_device_lock_all(struct MediusDevice *dev, uint8_t what, uint8_t dir);
 
 // Release a blanket lock set by `medius_device_lock_all`. `what` takes a `MEDIUS_BLANKET_*` constant
@@ -2198,43 +2206,43 @@ MediusStatus medius_device_unlock_all(struct MediusDevice *dev,
                                       uint8_t what,
                                       uint8_t dir);
 
-// Drive a status LED. `Object` takes a `MEDIUS_LED_Object_*` constant and `mode` a
+// Drive a status LED. `target` takes a `MEDIUS_LED_TARGET_*` constant and `mode` a
 // `MEDIUS_LED_MODE_*` one; any other value is `MEDIUS_STATUS_ERR_INVALID_ARG`.
 MediusStatus medius_device_led(struct MediusDevice *dev,
-                               uint8_t Object,
+                               uint8_t target,
                                uint8_t mode,
                                uint8_t level);
 
 MediusStatus medius_device_reset(struct MediusDevice *dev);
 
 // `RESET` with the NVS flag: the `medius_device_reset` release, then the box erases its persistent
-// store and reboots with defaults and its MAC-derived name. Erases the box name, every option and
-// everything learned about devices seen, descriptor patch sets included. The control port stays
-// enumerated during the reboot, so queries time out with the link up: poll one until it replies.
+// store and reboots to its defaults under its MAC-derived name. Erases the box name, every option,
+// and everything learned about devices seen, descriptor patch sets included. While it reboots the
+// control port stays enumerated but silent, so queries time out; the link does not drop.
 MediusStatus medius_device_factory_reset(struct MediusDevice *dev);
 
 MediusStatus medius_device_reapply(struct MediusDevice *dev);
 
-// Rescan by VID/PID, reopen this box, and re-apply held state. If the box replies on another
-// control protocol, returns `MEDIUS_STATUS_ERR_BAD_PROTO_VER` and stays disconnected.
+// Rescan by VID/PID, reopen this box, and re-apply held state. `MEDIUS_STATUS_ERR_BAD_PROTO_VER` when
+// the box replies on another control protocol; it stays disconnected.
 MediusStatus medius_device_reconnect(struct MediusDevice *dev);
 
-// Reboot a chip. `Object` takes a `MEDIUS_REBOOT_Object_*` constant; any other value is
+// Reboot a chip. `target` takes a `MEDIUS_REBOOT_TARGET_*` constant; any other value is
 // `MEDIUS_STATUS_ERR_INVALID_ARG`.
-MediusStatus medius_device_reboot(struct MediusDevice *dev, uint8_t Object);
+MediusStatus medius_device_reboot(struct MediusDevice *dev, uint8_t target);
 
 // `OPTION(IMPERFECT)`: opt into cloning devices the box cannot clone faithfully, or back to
-// faithful-only. If a toggle changes the served patch set, the clone is presented again. That
-// releases the session like a device replug: once the new clone is up the library re-sends its
-// held state, and `medius_clip_lost` reports a dropped clip.
+// faithful-only. A toggle that changes the served patch set re-presents the clone, releasing the
+// session like a device replug; the library re-sends its held state once the new clone is up, and
+// `medius_clip_lost` reports a dropped clip.
 MediusStatus medius_device_allow_imperfect_clones(struct MediusDevice *dev, bool allow);
 
-// `RAW` (§3.14): put `bytes[0..len]` verbatim on the clone's bare endpoint number `ep_num` (0-15)
-// in `dir`, fire-and-forget. `dir` is `MEDIUS_DIRECTION_POSITIVE` (IN, to the game PC) or
+// `RAW` (§3.14): put `bytes[0..len]` verbatim on the clone's bare endpoint number `ep_num` (0 to
+// 15) in `dir`, fire-and-forget. `dir` is `MEDIUS_DIRECTION_POSITIVE` (IN, to the game PC) or
 // `MEDIUS_DIRECTION_NEGATIVE` (OUT, to the real device); any other is
 // `MEDIUS_STATUS_ERR_RAW_DIRECTION` (`MEDIUS_STATUS_ERR_RELATIVE_DIRECTION` for the
-// bearing-relative pair). Needs `medius_device_allow_imperfect_clones`: with the opt-in off the
-// box drops the frame with no reply, and this still returns `MEDIUS_STATUS_OK`.
+// bearing-relative pair). Gated on `medius_device_allow_imperfect_clones`: with the opt-in off the
+// box drops the frame with no reply, and this still returns `MEDIUS_STATUS_OK`;
 // `medius_device_query_imperfect` reports the state.
 MediusStatus medius_device_raw(struct MediusDevice *dev,
                                uint8_t ep_num,
@@ -2242,40 +2250,41 @@ MediusStatus medius_device_raw(struct MediusDevice *dev,
                                const uint8_t *bytes,
                                uintptr_t len);
 
-// `TRANSFER`: run one control transfer against the real device; `MEDIUS_STATUS_OK` means the box replied.
+// `TRANSFER` (§3.14): run one control transfer against the real device, writing the reply to
+// `*out`. `ep` is 0 for EP0 or a control endpoint the device declares; `out_data[0..out_len]` is
+// the OUT data stage (empty for IN). A non-OK `out->status` is a protocol outcome, not a failure;
+// the box replies `REFUSED` while the opt-in is off. `MEDIUS_STATUS_OK` means only that the box
+// replied.
 MediusStatus medius_device_transfer(struct MediusDevice *dev,
                                     uint8_t ep,
                                     struct MediusSetup setup,
                                     const uint8_t *out_data,
                                     uintptr_t out_len,
-                                    uint8_t *reply,
-                                    uintptr_t reply_cap,
                                     struct MediusTransferOutcome *out);
 
-// `medius_device_transfer` with the box's wait on the real device set to `timeout_ms`.
+// [`medius_device_transfer`] with a reply timeout in milliseconds. The box abandons a control
+// transfer after its own ~800 ms, so keep `timeout_ms` at or above
+// `medius_default_transfer_timeout_ms()`; a shorter one stops waiting before a slow device
+// replies.
 MediusStatus medius_device_transfer_timeout(struct MediusDevice *dev,
                                             uint8_t ep,
                                             struct MediusSetup setup,
                                             const uint8_t *out_data,
                                             uintptr_t out_len,
                                             uint32_t timeout_ms,
-                                            uint8_t *reply,
-                                            uintptr_t reply_cap,
                                             struct MediusTransferOutcome *out);
 
 // `REWRITE` (§3.14): add or overwrite one rewrite rule; gated on the imperfect-clone opt-in.
 // `rule->class_` takes a `MEDIUS_REWRITE_CLASS_*` constant, `rule->action` a
 // `MEDIUS_REWRITE_ACTION_*` one and `rule->direction` a `MEDIUS_DIRECTION_*` one; any other value is
-// `MEDIUS_STATUS_ERR_INVALID_ARG`.
-//
-// `match_len` must equal `mask_len` (`MEDIUS_STATUS_ERR_REWRITE_MASK_LENGTH`) and be
-// <= `MEDIUS_MAX_REWRITE_MATCH` (`..._REWRITE_MATCH_TOO_LONG`). The action must suit the class
-// (`..._REWRITE_ACTION_CLASS`), the direction must not be bearing-relative
-// (`..._RELATIVE_DIRECTION`), and the payload must fit the box's head
-// (`..._REWRITE_PAYLOAD_TOO_LARGE`). A new rule beyond `MEDIUS_MAX_REWRITE_ENTRIES` gives
-// `..._REWRITE_TABLE_FULL`. A payload larger than what the other held rules leave of
-// `MEDIUS_REWRITE_PAYLOAD_POOL` gives `..._REWRITE_POOL_FULL`. `medius_device_query_rewrite`
-// confirms what the box holds.
+// `MEDIUS_STATUS_ERR_INVALID_ARG`. `match_len` must equal `mask_len`
+// (`MEDIUS_STATUS_ERR_REWRITE_MASK_LENGTH`) and be at most `MEDIUS_MAX_REWRITE_MATCH`
+// (`..._REWRITE_MATCH_TOO_LONG`), the action must suit the class (`..._REWRITE_ACTION_CLASS`), the
+// direction must not be bearing-relative (`..._RELATIVE_DIRECTION`), and the payload must fit the
+// box's head (`..._REWRITE_PAYLOAD_TOO_LARGE`). A new rule past `MEDIUS_MAX_REWRITE_ENTRIES` is
+// `..._REWRITE_TABLE_FULL`; a payload past what the held rules leave of
+// `MEDIUS_REWRITE_PAYLOAD_POOL` is `..._REWRITE_POOL_FULL`. `medius_device_query_rewrite` confirms
+// what the box holds.
 MediusStatus medius_device_set_rewrite(struct MediusDevice *dev,
                                        const struct MediusRewriteRule *rule);
 
@@ -2288,51 +2297,57 @@ MediusStatus medius_device_remove_rewrite(struct MediusDevice *dev,
 // the opt-in.
 MediusStatus medius_device_clear_rewrite(struct MediusDevice *dev);
 
-// `QUERY(REWRITE)` into `*out`: the table summary, a row per rule without its bytes.
+// `QUERY(REWRITE)` → `*out` (§4.17): the table summary, a row per rule without its
+// match/mask/payload bytes (read those with `medius_device_query_rewrite_entry`).
 MediusStatus medius_device_query_rewrite(struct MediusDevice *dev, struct MediusRewriteTable *out);
 
-// `QUERY(REWRITE_ENTRY, index)` into `*out`: one rule in full, as `medius_device_set_rewrite` takes it.
+// `QUERY(REWRITE_ENTRY, index)` → `*out` (§4.17): one rule in full, in the shape
+// `medius_device_set_rewrite` takes, so a read rule replays as a set. `index` is its
+// `medius_device_query_rewrite` row.
 MediusStatus medius_device_query_rewrite_entry(struct MediusDevice *dev,
                                                uint8_t index,
                                                struct MediusRewriteRule *out);
 
 // `PATCH` (§3.14): store one descriptor patch, keyed by `(section, cfg, index, offset)`; `len` 0
-// removes the patch at that key. The box stores a patch with the opt-in on or off. The clone
-// serves it only with the opt-in on, from its next presentation: `medius_device_apply_patch`, the
-// opt-in turning on, or the real device attaching. `patch->section` takes a
-// `MEDIUS_PATCH_SECTION_*` constant; any other value is `MEDIUS_STATUS_ERR_INVALID_ARG`.
+// removes the patch at that key. The box stores it whatever the opt-in; the set reaches the game
+// PC when the clone is next presented under the opt-in: `medius_device_apply_patch`, the opt-in
+// turning on, or the device attaching. `patch->section` takes a `MEDIUS_PATCH_SECTION_*` constant;
+// any other value is `MEDIUS_STATUS_ERR_INVALID_ARG`.
 MediusStatus medius_device_set_patch(struct MediusDevice *dev, const struct MediusPatch *patch);
 
 // `PATCH` APPLY (§3.14): re-present the clone with the stored patch set (one replug to the game
 // PC). With the imperfect-clone opt-in off this is `MEDIUS_STATUS_ERR_IMPERFECT_REQUIRED`. The box
-// re-presents only if the stored set differs from the served one. Applying an emptied set serves
-// the descriptors unpatched; an unchanged refused set stays as is. Re-presenting releases the
-// session like a device replug: once the new clone is up the library re-sends its held state, and
-// `medius_clip_lost` reports a dropped clip.
+// re-presents only while the stored set differs from the served one: applying an emptied set
+// serves the device unpatched, and a refused set unchanged since is left alone. Re-presenting
+// releases the session like a device replug; the library re-sends its held state once the new
+// clone is up, and `medius_clip_lost` reports a dropped clip.
 MediusStatus medius_device_apply_patch(struct MediusDevice *dev);
 
-// `PATCH` CLEAR (§3.14): erase the real device's stored set (with no device attached, the last
-// attached device's). A clone serving patches re-presents unpatched (one replug to the game PC).
-// That releases the session as `medius_device_apply_patch` does, and the library re-sends held
-// state the same way.
+// `PATCH` CLEAR (§3.14): erase this device's stored set (the last attached one's when unplugged).
+// A clone serving patches re-presents unpatched (one replug to the game PC), releasing the session
+// and re-sending held state as `medius_device_apply_patch` does.
 MediusStatus medius_device_clear_patch(struct MediusDevice *dev);
 
-// `QUERY(PATCHES)` into `*out`: the stored patch set and its apply state, a row per patch.
+// `QUERY(PATCHES)` → `*out` (§4.17): the stored patch set and its apply state, a row per patch
+// without its bytes (read those with `medius_device_query_patch_entry`).
 MediusStatus medius_device_query_patches(struct MediusDevice *dev, struct MediusPatchSet *out);
 
-// `QUERY(PATCH_ENTRY, index)` into `*out`: one patch in full, as `medius_device_set_patch` takes it.
+// `QUERY(PATCH_ENTRY, index)` → `*out` (§4.17): one patch in full, in the shape
+// `medius_device_set_patch` takes, so a read patch replays as a set. `index` is its
+// `medius_device_query_patches` row.
 MediusStatus medius_device_query_patch_entry(struct MediusDevice *dev,
                                              uint8_t index,
                                              struct MediusPatch *out);
 
 // `TRANSFORM` (§3.15): add or overwrite one field transform, fire-and-forget. It swaps or remaps a
 // field the clone already declares, so it is faithful and needs no imperfect-clone opt-in. To
-// weigh or reverse a field, use `medius_device_scale`; it runs first and passes the transform what
-// it kept. Entries are keyed by `(source, dest)` and apply in installation order. `transform->op`
-// takes a `MEDIUS_TRANSFORM_OP_*` constant, and `source`/`dest` a `MEDIUS_LOCK_Object_KIND_*` axis
-// or usage. A combination the op cannot address (including one field as both ends) gives
-// `MEDIUS_STATUS_ERR_TRANSFORM_OP_FIELDS`. An entry beyond `MEDIUS_MAX_TRANSFORM_ENTRIES` gives
-// `..._TRANSFORM_TABLE_FULL`. `medius_device_query_transforms` confirms what the box holds.
+// weigh or reverse a field, use `medius_device_scale`, which runs first and passes the transform
+// what it kept. Entries are keyed by `(source, dest)` and apply in installation order.
+// `transform->op` takes a `MEDIUS_TRANSFORM_OP_*` constant, and `source`/`dest` a
+// `MEDIUS_LOCK_TARGET_KIND_*` axis or usage. A combination the op cannot address, including one
+// field as both ends, is `MEDIUS_STATUS_ERR_TRANSFORM_OP_FIELDS`; an entry past
+// `MEDIUS_MAX_TRANSFORM_ENTRIES` is `..._TRANSFORM_TABLE_FULL`. `medius_device_query_transforms`
+// confirms what the box holds.
 MediusStatus medius_device_transform(struct MediusDevice *dev,
                                      const struct MediusTransform *transform);
 
@@ -2344,26 +2359,29 @@ MediusStatus medius_device_untransform(struct MediusDevice *dev,
 // `TRANSFORM` clear (§3.15): drop the whole transform table.
 MediusStatus medius_device_clear_transforms(struct MediusDevice *dev);
 
-// Exchange two axes: a `medius_device_transform` swap. `a` and `b` take
+// Exchange two axes on the wire: a `medius_device_transform` swap. `a` and `b` take
 // `MEDIUS_AXIS_*` constants; any other value is `MEDIUS_STATUS_ERR_INVALID_ARG`.
 MediusStatus medius_device_transform_swap(struct MediusDevice *dev, uint8_t a, uint8_t b);
 
 // Remap a source field into a destination: a `medius_device_transform` remap. `source` and `dest`
-// are a `MEDIUS_LOCK_Object_KIND_*` axis or usage; an unnamed `kind` or usage is
+// are a `MEDIUS_LOCK_TARGET_KIND_*` axis or usage; an unnamed `kind` or usage is
 // `MEDIUS_STATUS_ERR_INVALID_ARG`.
 MediusStatus medius_device_transform_remap(struct MediusDevice *dev,
-                                           struct MediusLockObject source,
-                                           struct MediusLockObject dest);
+                                           struct MediusLockTarget source,
+                                           struct MediusLockTarget dest);
 
-// `QUERY(TRANSFORMS)` into `*out`: the transform table, a row per entry.
+// `QUERY(TRANSFORMS)` → `*out` (§4.18): the transform table, a row per entry in the shape
+// `medius_device_transform` takes, so a read entry replays as a set.
 MediusStatus medius_device_query_transforms(struct MediusDevice *dev, struct MediusTransforms *out);
 
-// Set movement riding. When `enabled`, injected motion rides a native cursor report within `window_ms`.
+// Set movement riding; when `enabled`, injected motion rides a native cursor report seen within `window_ms`.
 MediusStatus medius_device_set_movement_riding(struct MediusDevice *dev,
                                                bool enabled,
                                                uint32_t window_ms);
 
-// Set injected-motion pacing and the forced poll rate.
+// Set injected-motion pacing and the clone's rate: `hz` is the `Fixed` target rate, ignored
+// otherwise; `force_hz` is the forced wire rate (0 = native interval). `mode` takes a
+// `MEDIUS_EMIT_MODE_*` constant; any other value is `MEDIUS_STATUS_ERR_INVALID_ARG`.
 MediusStatus medius_device_set_emit_pace(struct MediusDevice *dev,
                                          uint8_t mode,
                                          uint16_t hz,
@@ -2388,61 +2406,36 @@ MediusStatus medius_device_set_bearing(struct MediusDevice *dev,
 
 // Set the render texture, and whether the model renders native motion instead of relaying it.
 // `mode` takes a `MEDIUS_RENDER_MODE_*` constant; any other value is
-// `MEDIUS_STATUS_ERR_INVALID_ARG`. Rendering adds latency; `full` adds it to native motion too.
-// `full` is off by default.
+// `MEDIUS_STATUS_ERR_INVALID_ARG`. Rendering adds a small latency, which reaches native motion
+// when `full` is on. `full` is off by default.
 MediusStatus medius_device_set_render(struct MediusDevice *dev, uint8_t mode, bool full);
 
-// Set the percent of the host's command interval an injected delta is released across. 0 puts
-// the whole delta on the next emitted report, 100 spreads it across one command interval, and >100
-// overlaps. A command loop at the native report rate keeps each command whole, on one report.
-// Until the box learns the host's command period from `MOVE` arrivals, each delta is emitted
-// whole.
+// Set the percent of the host's command interval an injected delta is released across: 0 puts it
+// all on the box's next report, 100 spreads it across one command interval, above 100 overlaps. A
+// loop at the native report rate keeps each command whole on its own report. Until the box learns
+// the host's command period from `MOVE` arrivals, each delta goes out whole.
 MediusStatus medius_device_set_spread(struct MediusDevice *dev, uint16_t percent);
-
-// Set how the box polls the real device. On (the default), it polls the real device in step with
-// the PC's reads. Off, it polls the real device every frame without waiting for the PC, on fixed
-// 1 ms frames. Turn it off if clicks arrive late.
-MediusStatus medius_device_set_exact_polling(struct MediusDevice *dev, bool on);
 
 MediusStatus medius_device_query_version(struct MediusDevice *dev, struct MediusVersion *out);
 
 // Both chips' firmware versions and slot state.
 MediusStatus medius_device_firmware_info(struct MediusDevice *dev, struct MediusFirmwareInfo *out);
 
-// Write `len` bytes into `Object`'s spare slot (0 = device chip, 1 = host chip). The image stays
+// Write `len` bytes into `target`'s spare slot (0 = device chip, 1 = host chip). The image stays
 // inert until `medius_device_activate_firmware`. `progress`, if non-null, gets bytes sent and the
 // total.
 MediusStatus medius_device_stage_firmware(struct MediusDevice *dev,
-                                          uint8_t Object,
+                                          uint8_t target,
                                           const uint8_t *image,
                                           uintptr_t len,
                                           void (*progress)(void*, uintptr_t, uintptr_t),
                                           void *user);
 
-// Drop whatever is staged or in flight for one Object; the clone comes back without a reboot.
-MediusStatus medius_device_abort_update(struct MediusDevice *dev, uint8_t Object);
+// Drop whatever is staged or in flight for one target; the clone comes back without a reboot.
+MediusStatus medius_device_abort_update(struct MediusDevice *dev, uint8_t target);
 
-// Commit every staged image and reboot into it. With a host image staged, blocks until the host chip
-// is back.
+// Commit every staged image and reboot into it; blocks until the host chip is back.
 MediusStatus medius_device_activate_firmware(struct MediusDevice *dev);
-
-// Stage `len` bytes into `Object`'s spare slot (0 = device chip, 1 = host chip) and activate them.
-// For the host chip, blocks until it is back. A refused activate aborts the staged image, so a later
-// activate cannot boot it. `progress`, if non-null, gets bytes sent and the total, on the calling
-// thread.
-//
-// # Safety
-// `dev` must be a live device handle; `image` must point to `len` readable bytes.
-MediusStatus medius_device_update_firmware(struct MediusDevice *dev,
-                                           uint8_t Object,
-                                           const uint8_t *image,
-                                           uintptr_t len,
-                                           void (*progress)(void*, uintptr_t, uintptr_t),
-                                           void *user);
-
-// Block until neither chip is on probation and write both chips' firmware state to `*out`.
-MediusStatus medius_device_wait_firmware_confirmed(struct MediusDevice *dev,
-                                                   struct MediusFirmwareInfo *out);
 
 MediusStatus medius_device_query_health(struct MediusDevice *dev, struct MediusHealth *out);
 
@@ -2476,16 +2469,12 @@ MediusStatus medius_device_query_render(struct MediusDevice *dev, struct MediusR
 
 MediusStatus medius_device_query_spread(struct MediusDevice *dev, struct MediusSpreadStatus *out);
 
-// Query whether the box polls the real device in step with the PC's reads into `*out`; false polls
-// it every frame without waiting for the PC.
-MediusStatus medius_device_query_exact_polling(struct MediusDevice *dev, bool *out);
-
 MediusStatus medius_device_counters(struct MediusDevice *dev, struct MediusCountersSnapshot *out);
 
 // Default query reply timeout, in milliseconds.
 uint32_t medius_default_query_timeout_ms(void);
 
-// Default wait on the real device for `medius_device_transfer`, in milliseconds.
+// Default reply wait for `medius_device_transfer`, in milliseconds.
 uint32_t medius_default_transfer_timeout_ms(void);
 
 // Default keepalive cadence for held overrides, in milliseconds.
@@ -2503,15 +2492,8 @@ const char *medius_version_string(void);
 uintptr_t medius_last_error_message(char *buf,
                                     uintptr_t cap);
 
-// The last error's protocol version byte if it was `MEDIUS_STATUS_ERR_BAD_PROTO_VER`, else 0.
+// The last error's `BadProtoVer` version byte, or 0 if it carried none.
 uint8_t medius_last_error_proto_ver(void);
-
-// Write the last error's update detail to `*out` and return true. If the last error on this thread
-// was not an update error, return false and leave `*out` untouched.
-//
-// # Safety
-// `out` must be writable, or null.
-bool medius_last_error_update(struct MediusUpdateError *out);
 
 // A [`MediusUsage`] for a mouse button. `button` takes a `MEDIUS_BUTTON_*` constant; an unnamed
 // byte is carried through and refused by the call that takes the usage.
@@ -2532,21 +2514,29 @@ struct MediusMotion medius_motion_wheel(int16_t delta);
 // An AC Pan (horizontal-scroll) [`MediusMotion`].
 struct MediusMotion medius_motion_pan(int16_t delta);
 
-// A [`MediusLockObject`] for an axis: `kind` takes `MEDIUS_LOCK_Object_KIND_X`, `_Y`, `_WHEEL` or
-// `_PAN`; any other byte is carried through and refused by the call that takes the Object.
-struct MediusLockObject medius_lock_Object_axis(uint8_t kind);
+// A [`MediusLockTarget`] for an axis: `kind` takes `MEDIUS_LOCK_TARGET_KIND_X`, `_Y`, `_WHEEL` or
+// `_PAN`; any other byte is carried through and refused by the call that takes the target.
+struct MediusLockTarget medius_lock_target_axis(uint8_t kind);
 
-// A [`MediusLockObject`] for a momentary usage (button, key, or media).
-struct MediusLockObject medius_lock_Object_usage(struct MediusUsage usage);
+// A [`MediusLockTarget`] for a momentary usage (button, key, or media).
+struct MediusLockTarget medius_lock_target_usage(struct MediusUsage usage);
 
-// The scale on `Object`/`dir`, or `MEDIUS_LOCK_SCALE_PASS` when nothing covers it.
+// The scale on `target`/`dir`: of the covering entries, the one of smallest magnitude (a negative
+// one on a tie), or `MEDIUS_LOCK_SCALE_PASS` when none covers; `Both` spans every direction. A block
+// outranks a reversal of any size, and a pass outranks a reversal past -100. A delta meets the
+// product of its fixed and relative scales, which this does not compute. Mirrors
+// `medius::Locks::scale_of`. `dir` takes a `MEDIUS_DIRECTION_*` constant; any other value reads as
+// `MEDIUS_LOCK_SCALE_PASS`.
 int16_t medius_locks_scale_of(const struct MediusLocks *locks,
-                              struct MediusLockObject Object,
+                              struct MediusLockTarget target,
                               uint8_t dir);
 
-// Whether `Object`/`dir` is blocked outright in `locks`.
+// Whether `target`/`dir` is blocked outright in `locks`; a weighed direction is not locked. `Both`
+// asks about the two fixed signs; ask for a relative direction by name. Mirrors
+// `medius::Locks::is_locked`. `dir` takes a `MEDIUS_DIRECTION_*` constant; any other value reads
+// as unlocked.
 bool medius_locks_is_locked(const struct MediusLocks *locks,
-                            struct MediusLockObject Object,
+                            struct MediusLockTarget target,
                             uint8_t dir);
 
 // The native report rate in Hz, written to `out_hz`; false without a continuous cadence. Delegates to `medius::Rate::native_hz`.
@@ -2557,15 +2547,15 @@ bool medius_rate_native_hz(struct MediusRate rate,
 bool medius_usage_event_is_held(const struct MediusUsageEvent *event, struct MediusUsage usage);
 
 // One momentary usage (button, key, or media), as `medius_device_lock` takes. An unnamed
-// `usage.kind` yields a filter that subscribing refuses.
+// `usage.kind` yields a filter subscribing refuses.
 struct MediusCatchFilter medius_catch_filter_watch(struct MediusUsage usage);
 
-// One relative axis. `axis` takes a `MEDIUS_AXIS_*` constant; any other byte yields a filter that
+// One relative axis. `axis` takes a `MEDIUS_AXIS_*` constant; any other byte yields a filter
 // subscribing refuses.
 struct MediusCatchFilter medius_catch_filter_watch_axis(uint8_t axis);
 
 // Every usage in one momentary class. `class` takes a `MEDIUS_CLASS_*` constant; any other byte
-// yields a filter that subscribing refuses.
+// yields a filter subscribing refuses.
 struct MediusCatchFilter medius_catch_filter_watch_class(uint8_t class_);
 
 // Every relative axis: X, Y, the wheel and AC Pan.
@@ -2587,8 +2577,8 @@ struct MediusCatchFilter medius_catch_filter_traffic_class(MediusCatchClass clas
 
 // Every class, every id, both directions, whole packets, as one table entry.
 //
-// Includes `MEDIUS_CATCH_CLASS_VENDOR_BULK`, which can saturate the control link by itself; pair
-// it with `medius_catch_filter_with_capture` unless tracing bulk in full.
+// Includes `MEDIUS_CATCH_CLASS_VENDOR_BULK`, which alone can saturate the control link; pair it
+// with `medius_catch_filter_with_capture` unless tracing bulk in full.
 struct MediusCatchFilter medius_catch_filter_everything(void);
 
 // `f` restricted to one direction, sign or edge. `direction` takes a `MEDIUS_DIRECTION_*` constant;
@@ -2622,7 +2612,8 @@ bool medius_catch_class_is_input(MediusCatchClass class_);
 // Whether `class` is one of the eight byte-oriented traffic classes.
 bool medius_catch_class_is_traffic(MediusCatchClass class_);
 
-// Whether the capture cut this packet short. Mirrors `medius::TrafficEvent::truncated`.
+// Whether the capture cut this packet short; `len` alone cannot tell it from a short packet.
+// Mirrors `medius::TrafficEvent::truncated`.
 bool medius_traffic_event_truncated(const struct MediusTrafficEvent *event);
 
 // The 8-byte setup packet of a CONTROL or CLIP_TRANSFER event, or NULL for another class or a
@@ -2630,7 +2621,8 @@ bool medius_traffic_event_truncated(const struct MediusTrafficEvent *event);
 // `medius::TrafficEvent::setup`.
 const uint8_t *medius_traffic_event_setup(const struct MediusTrafficEvent *event);
 
-// The data stage of a CONTROL or CLIP_TRANSFER event, else the whole packet; points into `event`, length in `*out_len`.
+// The data stage of a CONTROL or CLIP_TRANSFER event, the whole packet for any other class; its
+// length goes to `*out_len`. Points into `event`. Mirrors `medius::TrafficEvent::data`.
 const uint8_t *medius_traffic_event_data(const struct MediusTrafficEvent *event,
                                          uintptr_t *out_len);
 
@@ -2639,7 +2631,10 @@ const uint8_t *medius_traffic_event_data(const struct MediusTrafficEvent *event,
 bool medius_traffic_event_control_status(const struct MediusTrafficEvent *event,
                                          MediusControlStatus *out);
 
-// How a CLIP_TRANSFER event's transfer ended, written to `*out`; false for any other class.
+// How the transfer ended, written to `*out` as a `MEDIUS_TRANSFER_STATUS_*` value; false for any
+// class but CLIP_TRANSFER. `MEDIUS_TRANSFER_STATUS_NAK` when no reply came; an unnamed byte is
+// carried through. A null `out` is skipped and the return value still holds. Mirrors
+// `medius::TrafficEvent::transfer_status`.
 bool medius_traffic_event_transfer_status(const struct MediusTrafficEvent *event, uint8_t *out);
 
 // The lifecycle event, written to `*out`; false for any class but BUS or an unknown kind. Mirrors
@@ -2652,11 +2647,13 @@ bool medius_traffic_event_bus_event(const struct MediusTrafficEvent *event,
 // class. Mirrors `medius::TrafficEvent::rule_acted`.
 bool medius_traffic_event_rule_acted(const struct MediusTrafficEvent *event);
 
-// Whether this VENDOR_BULK event carries end-of-transfer.
+// Whether this VEND_BULK event carries end-of-transfer. Mirrors
+// `medius::TrafficEvent::bulk_end_of_transfer`.
 bool medius_traffic_event_bulk_end_of_transfer(const struct MediusTrafficEvent *event);
 
-// Whether this event is, or ends with, a zero-length packet. Mirrors `medius::TrafficEvent::zlp`.
-bool medius_traffic_event_zlp(const struct MediusTrafficEvent *event);
+// Whether this VEND_BULK event is a zero-length packet, which ends a transfer whose length is an
+// exact multiple of the packet size. Mirrors `medius::TrafficEvent::bulk_zlp`.
+bool medius_traffic_event_bulk_zlp(const struct MediusTrafficEvent *event);
 
 // Whether the clip holds `usage` down. Mirrors `medius::ClipStatus::is_held`.
 bool medius_clip_status_is_held(const struct MediusClipStatus *status, struct MediusUsage usage);
@@ -2670,10 +2667,6 @@ bool medius_caps_has_keyboard(struct MediusCaps caps);
 // Whether the clone is composite (multi-HID-interface). Delegates to `medius::Caps::is_composite`.
 bool medius_caps_is_composite(struct MediusCaps caps);
 
-// Whether a device is cloned, including one with no HID interface (`n_hid` 0). Delegates to
-// `medius::DeviceInfo::is_cloned`.
-bool medius_device_info_is_cloned(struct MediusDeviceInfo info);
-
 // Subscribe to the catch stream for `filters[0..n]` (built with the `medius_catch_filter_*` helpers), writing the handle to `*out`.
 MediusStatus medius_device_catch_events(struct MediusDevice *dev,
                                         const struct MediusCatchFilter *filters,
@@ -2686,16 +2679,7 @@ struct MediusEventStream *medius_event_stream_clone(const struct MediusEventStre
 // Free an event-stream handle. Null is a no-op.
 void medius_event_stream_free(struct MediusEventStream *stream);
 
-// End the subscription for this handle and every clone of it. Every blocked receive returns at
-// once, as does every later one; queued events are dropped. Free the handle once no thread is
-// using it. Null is a no-op.
-//
-// # Safety
-// `stream` must be a live handle from `medius_device_catch_events` or a clone, or null. Other
-// threads may be receiving on it.
-void medius_event_stream_close(struct MediusEventStream *stream);
-
-// Block until the next event, writing it to `*out`; `MEDIUS_STATUS_ERR_DISCONNECTED` on close.
+// Block until the next physical-input event, writing it to `*out`; `ErrDisconnected` on close.
 MediusStatus medius_event_stream_recv(struct MediusEventStream *stream,
                                       struct MediusCatchEvent *out);
 
@@ -2729,23 +2713,14 @@ MediusStatus medius_device_input_events(struct MediusDevice *dev,
 // `stream` must come from `medius_device_input_events` and not be used afterwards.
 void medius_input_stream_free(struct MediusInputStream *stream);
 
-// End the subscription. Every blocked receive returns at once, as does every later one; queued
-// events are dropped. Free the handle once no thread is using it. Null is a no-op.
-//
-// # Safety
-// `stream` must be a live handle from `medius_device_input_events`, or null. Other threads may be
-// receiving on it.
-void medius_input_stream_close(struct MediusInputStream *stream);
-
-// Block until the next input event, writing it to `*out`; `MEDIUS_STATUS_ERR_DISCONNECTED` on close.
+// Block until the next input event, writing it to `*out`; `ErrDisconnected` on close.
 //
 // # Safety
 // `stream` and `out` must be non-null and valid.
 MediusStatus medius_input_stream_recv(struct MediusInputStream *stream,
                                       struct MediusInputEvent *out);
 
-// The next decoded event, written to `*out`; returns false if none is queued or another thread is
-// receiving (never blocks).
+// The next decoded event, written to `*out`; returns false if none is queued (never blocks).
 //
 // # Safety
 // `stream` and `out` must be non-null and valid.
@@ -2762,12 +2737,12 @@ bool medius_input_stream_recv_timeout(struct MediusInputStream *stream,
 // Events the underlying subscription dropped because the consumer fell behind.
 //
 // # Safety
-// `stream` must be a live handle, or null.
+// `stream` must be non-null and valid, or null.
 uint64_t medius_input_stream_dropped(struct MediusInputStream *stream);
 
-// Write the usages of `class` this stream holds to `out[0..cap]` and return how many are held; if
-// more than `cap`, only `cap` were written. `class` takes a `MEDIUS_CLASS_*` constant; any other
-// value reads as 0.
+// Write the usages of `class` this stream holds to `out[0..cap]`, returning how many there are;
+// above `cap`, only `cap` were written. `class` takes a `MEDIUS_CLASS_*` constant; any other value
+// reads as 0.
 //
 // # Safety
 // `out` must point to space for `cap` `MediusUsage`.
@@ -2811,14 +2786,14 @@ bool medius_timeline_observe_input(struct MediusTimeline *t,
 // `MEDIUS_CLOCK_DOMAIN_*` constant; any other value is a no-op.
 //
 // # Safety
-// `t` must be a live handle, or null.
+// `t` must be non-null and valid, or null.
 void medius_timeline_reset(struct MediusTimeline *t, uint8_t domain);
 
 // Events observed for a domain. The floor is a minimum over these: a handful is a loose estimate.
 // `domain` takes a `MEDIUS_CLOCK_DOMAIN_*` constant; any other value reads as 0.
 //
 // # Safety
-// `t` must be a live handle, or null.
+// `t` must be non-null and valid, or null.
 uint64_t medius_timeline_samples(struct MediusTimeline *t, uint8_t domain);
 
 // Whether the box is still delivering to this stream.
@@ -2827,14 +2802,14 @@ uint64_t medius_timeline_samples(struct MediusTimeline *t, uint8_t domain);
 // "nothing ever again"; this tells them apart.
 //
 // # Safety
-// `stream` must be a live handle, or null.
+// `stream` must be non-null and valid, or null.
 bool medius_event_stream_is_connected(struct MediusEventStream *stream);
 
 // Whether the box is still delivering to this input stream. See
 // `medius_event_stream_is_connected`.
 //
 // # Safety
-// `stream` must be a live handle, or null.
+// `stream` must be non-null and valid, or null.
 bool medius_input_stream_is_connected(struct MediusInputStream *stream);
 
 // Open the device LOG stream, writing the handle to `*out`.
@@ -2846,26 +2821,11 @@ struct MediusLogStream *medius_log_stream_clone(const struct MediusLogStream *st
 // Free a log-stream handle. Null is a no-op.
 void medius_log_stream_free(struct MediusLogStream *stream);
 
-// End this LOG stream and every clone of it. Every blocked receive returns at once, as does every
-// later one. Other LOG streams keep reading. Free the handle once no thread is using it. Null is a
-// no-op.
-//
-// # Safety
-// `stream` must be a live handle from `medius_device_logs` or a clone, or null. Other threads may
-// be receiving on it.
-void medius_log_stream_close(struct MediusLogStream *stream);
-
-// Block until the next LOG line, writing it to `*out`; `MEDIUS_STATUS_ERR_DISCONNECTED` on close.
+// Block until the next LOG line, writing it to `*out`. Returns `ErrDisconnected` on close.
 MediusStatus medius_log_stream_recv(struct MediusLogStream *stream, struct MediusLogLine *out);
 
 // The next buffered LOG line, written to `*out`; returns false if none is queued (never blocks).
 bool medius_log_stream_try_recv(struct MediusLogStream *stream, struct MediusLogLine *out);
-
-// Whether the box is still delivering to this LOG stream. See `medius_event_stream_is_connected`.
-//
-// # Safety
-// `stream` must be a live handle, or null.
-bool medius_log_stream_is_connected(struct MediusLogStream *stream);
 
 // Block up to `timeout_ms` for the next LOG line, written to `*out`; false on timeout or close.
 bool medius_log_stream_recv_timeout(struct MediusLogStream *stream,
@@ -2878,7 +2838,7 @@ struct MediusMockBox *medius_mock_new(void);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Clone a mock handle sharing the same recorded state.
+// Clone a mock handle sharing the same recorded state (like `MockBox::clone`).
 struct MediusMockBox *medius_mock_clone(const struct MediusMockBox *mock);
 #endif
 
@@ -2929,8 +2889,7 @@ void medius_mock_set_stats(struct MediusMockBox *mock, struct MediusStats value)
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Pin the mock's LOCKS reply, for a reply the mock's lock table would never build. Unpinned, the
-// mock replies from that table, which `LOCK` frames maintain as on the box.
+// Set the lock bitmask of the mock's LOCKS reply.
 void medius_mock_set_locks(struct MediusMockBox *mock, struct MediusLocks value);
 #endif
 
@@ -2947,10 +2906,10 @@ void medius_mock_set_imperfect_status(struct MediusMockBox *mock,
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Set the mock's `TRANSFER` reply: a status, a stage and `data[0..len]`.
+// Set the canned `(status, IN data)` reply to a `TRANSFER` while the opt-in is on; with it off the
+// mock replies `REFUSED`. A non-OK status carries no data, as on the box.
 void medius_mock_set_transfer_reply(struct MediusMockBox *mock,
                                     uint8_t status,
-                                    uint8_t stage,
                                     const uint8_t *data,
                                     uintptr_t len);
 #endif
@@ -2967,7 +2926,9 @@ void medius_mock_set_bearing(struct MediusMockBox *mock, uint16_t window_ms, uin
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Set the mock's OPTION(EMIT) reply: pacing and forced poll rate.
+// Set the pacing mode and forced wire rate of the mock's OPTION(EMIT) reply; `hz` matters only for
+// `Fixed`, `force_hz` 0 means unforced. `mode` takes a `MEDIUS_EMIT_MODE_*` constant; any other
+// value leaves the pacing mode alone.
 void medius_mock_set_emit_pace(struct MediusMockBox *mock,
                                uint8_t mode,
                                uint16_t hz,
@@ -2975,17 +2936,17 @@ void medius_mock_set_emit_pace(struct MediusMockBox *mock,
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Set the mock's OPTION(RENDER) reply: texture, whether native motion is rendered, and whether
-// the box has learned a profile (`ready`, which gates rendering on a real box). `mode` takes a
-// `MEDIUS_RENDER_MODE_*` constant; any other value leaves the texture alone. A mock with `ready`
-// false matches every box after a power cut.
+// Set the mock's OPTION(RENDER) reply: texture, whether native motion goes through it, and whether
+// a profile is armed. `mode` takes a `MEDIUS_RENDER_MODE_*` constant; any other value leaves the
+// texture alone. `ready` gates rendering on a real box; an unarmed mock is every box's state after
+// a power cut.
 void medius_mock_set_render(struct MediusMockBox *mock, uint8_t mode, bool full, bool ready);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
 // Set the mock's learned command period, in microseconds. A real box learns it from `MOVE`
-// arrivals and spreads nothing until then. So at 0, where every box starts, the mock replies with
-// a span of 0 whatever the percent.
+// arrivals and spreads nothing until then, so a mock left at 0 replies with a span of 0 whatever
+// the percent, as every box starts.
 void medius_mock_set_spread_learned(struct MediusMockBox *mock, uint32_t period_us);
 #endif
 
@@ -2995,20 +2956,29 @@ void medius_mock_set_advertised_hz(struct MediusMockBox *mock, uint16_t hz);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Set the mock's `MediusClipStatus` reply to `medius_clip_query_status`.
+// Set the mock's [`ClipStatus`](medius::ClipStatus) reply to `medius_clip_query_status`.
+// `value.state` takes a `MEDIUS_CLIP_STATE_*` constant; any other value is ignored.
 void medius_mock_set_clip_status(struct MediusMockBox *mock, struct MediusClipStatus value);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Set the mock's `MediusClipSettings` reply to `medius_clip_query_config`.
+// Set the mock's [`ClipSettings`](medius::ClipSettings) reply to `medius_clip_query_config`.
+// `value.packet_triggers[0..packet_n]` are bound in order, as `medius_clip_bind_packet` binds
+// them, under the opt-in the mock holds at scripting time. The mock keeps those the box would,
+// each with its scripted `hits`, and drops the rest as the box's reply would: a direction the
+// class never carries, a match bit outside the mask, a run with no condition, `consume` on
+// `CONTROL` or with the opt-in off, and entries past the match pool. A trigger with an unnamed
+// byte is skipped. Script the opt-in with `medius_mock_set_imperfect_status` before a consuming
+// trigger. `medius_clip_bind_packet` adds to the held set and `medius_mock_clip_packet` runs
+// packets through it.
 void medius_mock_set_clip_settings(struct MediusMockBox *mock, struct MediusClipSettings value);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
 // Run one packet through the mock's packet triggers, as the box does for a packet crossing `class`
 // at `id` in `direction` with first bytes `head[0..head_len]`. The most specific matching trigger
-// counts the packet in `hits`. Returns whether that trigger drives its action on this packet,
-// with the `MEDIUS_CLIP_ACTION_*` value in `*out_action`; false when no trigger matches, or when a
+// counts it in `hits`. Returns whether that trigger drives its action on this packet, with the
+// `MEDIUS_CLIP_ACTION_*` value in `*out_action`; false when no trigger matches, or when a
 // `once_per_run` trigger's run continues. `*out_consumed` is whether that trigger consumes the
 // packet, whatever the return. A null out is skipped.
 //
@@ -3039,27 +3009,17 @@ void medius_mock_link_lost(struct MediusMockBox *mock);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Simulate the real device detaching: session state is released and the clone goes down.
-void medius_mock_detach(struct MediusMockBox *mock);
+// Simulate the real device detaching: the mock releases host-set session state at once. With
+// `back_within_grace` the same device re-attaches inside the 250 ms grace and the clone stays up;
+// otherwise the clone is torn down when the grace ends (counted again only if a command arrived
+// during it) and stays down until `medius_mock_attach`.
+void medius_mock_detach(struct MediusMockBox *mock, bool back_within_grace);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Simulate the real device re-attaching: a fresh clone starts, with nothing to release.
+// Simulate the device attaching again: inside a detach's grace the clone stays as it is; after
+// teardown a fresh clone starts with nothing to release.
 void medius_mock_attach(struct MediusMockBox *mock);
-#endif
-
-#if defined(MEDIUS_FEATURE_MOCK)
-// Refuse the next `ACTIVATE` with update status `status` (protocol §4.16), keeping whatever is
-// staged.
-void medius_mock_refuse_next_activate(struct MediusMockBox *mock, uint8_t status);
-#endif
-
-#if defined(MEDIUS_FEATURE_MOCK)
-// After each accepted `ACTIVATE`, leave the next `unanswered` FIRMWARE queries unanswered, as a
-// rebooting box does, then report the device chip on probation for the next `pending`.
-void medius_mock_reboot_after_activate(struct MediusMockBox *mock,
-                                       uint32_t unanswered,
-                                       uint32_t pending);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
@@ -3068,19 +3028,19 @@ void medius_mock_silent(struct MediusMockBox *mock);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Inject raw bytes into the host's inbound stream, as if the box sent them.
+// Inject raw bytes into the host's inbound stream, as if the box put them on the wire.
 void medius_mock_push_raw(struct MediusMockBox *mock, const uint8_t *bytes, uintptr_t len);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Push a LOG line as if the box sent it (surfaces on the LOG stream). `level` takes a
+// Push a LOG line as if the box emitted it (surfaces on the device's log stream). `level` takes a
 // `MEDIUS_LOG_LEVEL_*` constant; any other value reads as `INFO`, as the wire decoder reads an
 // unknown level byte.
 void medius_mock_push_log(struct MediusMockBox *mock, uint8_t level, const char *text);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Push a MOTION_EVENT as if the box sent it (a `MEDIUS_CATCH_EVENT_KIND_MOTION` event).
+// Push a MOTION_EVENT as if the box emitted it (surfaces as a `Motion` catch event).
 void medius_mock_push_motion(struct MediusMockBox *mock,
                              uint8_t seq,
                              uint32_t ts_us,
@@ -3088,7 +3048,7 @@ void medius_mock_push_motion(struct MediusMockBox *mock,
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Push a USAGE_EVENT as if the box sent it (a `MEDIUS_CATCH_EVENT_KIND_USAGES` event).
+// Push a USAGE_EVENT as if the box emitted it (surfaces as a `Usages` catch event).
 void medius_mock_push_usages(struct MediusMockBox *mock,
                              uint8_t seq,
                              uint32_t ts_us,
@@ -3096,7 +3056,8 @@ void medius_mock_push_usages(struct MediusMockBox *mock,
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Push a TRAFFIC_EVENT as if the box sent it (a `MEDIUS_CATCH_EVENT_KIND_TRAFFIC` event).
+// Push a TRAFFIC_EVENT as if the box emitted it (surfaces as a `Traffic` catch event).
+// `true_len` above `len` makes a snaplen-truncated capture.
 void medius_mock_push_traffic(struct MediusMockBox *mock,
                               uint8_t seq,
                               uint32_t ts_us,
@@ -3131,19 +3092,13 @@ uintptr_t medius_mock_recorded_frame(struct MediusMockBox *mock,
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Build a `MediusDevice` over the mock without a handshake (clones the mock's shared state).
+// Build a `Device` over the mock WITHOUT a handshake (clones the mock's shared state).
 MediusStatus medius_device_with_mock(const struct MediusMockBox *mock, struct MediusDevice **out);
 #endif
 
 #if defined(MEDIUS_FEATURE_MOCK)
-// Build a `MediusDevice` over the mock and run the version handshake.
+// Build a `Device` over the mock AND run the version handshake (can fail if the mock is silent).
 MediusStatus medius_device_open_mock(const struct MediusMockBox *mock, struct MediusDevice **out);
-#endif
-
-#if defined(MEDIUS_FEATURE_MOCK)
-// Build a `MediusDevice` over the mock and run the handshake `medius_device_open_for_update` runs.
-MediusStatus medius_device_open_mock_for_update(const struct MediusMockBox *mock,
-                                                struct MediusDevice **out);
 #endif
 
 #ifdef __cplusplus

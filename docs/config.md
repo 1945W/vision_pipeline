@@ -193,7 +193,7 @@ The Teensy path sends report-ID-prefixed 64-byte packets and expects matching fi
 | Key | Default | Meaning |
 |---|---:|---|
 | `makcu_baudrate` | `115200` | Requested Standard baud rate; Medius manages its own connection speed. |
-| `makcu_port` | `COM0` | Serial port; `COM0` selects automatic discovery. |
+| `makcu_port` | `COM3` | Serial port; `COM0` selects automatic discovery. |
 | `makcu_firmware` | `Medius` | `Standard` or `Medius` protocol. |
 | `makcu_enable_keys` | `false` | Read physical button states when supported. |
 
