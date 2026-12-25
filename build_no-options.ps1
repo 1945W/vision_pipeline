@@ -70,7 +70,7 @@ Write-Host "[build_no-options] Running $Backend main-program build..."
 $buildArgs = @(
     "--build", $buildPath,
     "--config", $Configuration,
-    "--Object", "ai",
+    "--target", "ai",
     "--parallel"
 )
 

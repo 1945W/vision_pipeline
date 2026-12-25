@@ -481,13 +481,13 @@ try {
         Write-Step "Building all ($Configuration)..."
         $cmakeBuildAllArgs = @(
             "--build", (ConvertTo-CMakePath $OpenCvBuildDir),
-            "--Object", "all"
+            "--target", "all"
         )
         if ($isMultiConfigGenerator) {
             $cmakeBuildAllArgs = @(
                 "--build", (ConvertTo-CMakePath $OpenCvBuildDir),
                 "--config", $Configuration,
-                "--Object", "all"
+                "--target", "all"
             )
         }
         $cmakeBuildAllArgs += $parallelArgs
@@ -498,13 +498,13 @@ try {
         Write-Step "Building install ($Configuration)..."
         $cmakeBuildInstallArgs = @(
             "--build", (ConvertTo-CMakePath $OpenCvBuildDir),
-            "--Object", "install"
+            "--target", "install"
         )
         if ($isMultiConfigGenerator) {
             $cmakeBuildInstallArgs = @(
                 "--build", (ConvertTo-CMakePath $OpenCvBuildDir),
                 "--config", $Configuration,
-                "--Object", "install"
+                "--target", "install"
             )
         }
         $cmakeBuildInstallArgs += $parallelArgs

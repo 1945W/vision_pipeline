@@ -660,7 +660,7 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
 
             if (!capturer)
             {
-                if (waitingForWinrtWindowObject && IsWinrtWindowObject(currentCfg))
+                if (waitingForWinrtWindowObject && IsWinrtWindowObjectMissing(currentCfg))
                 {
                     setCaptureUnavailable();
                     if (!frameDuration.has_value())
