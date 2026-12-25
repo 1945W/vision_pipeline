@@ -19,7 +19,7 @@ extern IDXGISwapChain1* g_pSwapChain;
 extern IDCompositionDevice* g_dcompDevice;
 extern IDCompositionObject* g_dcompObject;
 extern IDCompositionVisual* g_dcompVisual;
-extern ID3D11RenderObjectView* g_mainRenderObjectView;
+extern ID3D11RenderTargetView* g_mainRenderTargetView;
 extern HWND g_hwnd;
 
 void OverlayThread();

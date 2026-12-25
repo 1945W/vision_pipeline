@@ -688,7 +688,7 @@ bool    ImGui_ImplDX12_CreateDeviceObjects()
     psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     psoDesc.pRootSignature = bd->pRootSignatureLinear;
     psoDesc.SampleMask = UINT_MAX;
-    psoDesc.NumRenderObjects = 1;
+    psoDesc.NumRenderTargets = 1;
     psoDesc.RTVFormats[0] = bd->RTVFormat;
     psoDesc.DSVFormat = bd->DSVFormat;
     psoDesc.SampleDesc.Count = 1;
@@ -753,7 +753,7 @@ bool    ImGui_ImplDX12_CreateDeviceObjects()
             SamplerState sampler0 : register(s0);\
             Texture2D texture0 : register(t0);\
             \
-            float4 main(PS_INPUT input) : SV_Object\
+            float4 main(PS_INPUT input) : SV_Target\
             {\
               float4 out_col = input.col * texture0.Sample(sampler0, input.uv); \
               return out_col; \
@@ -771,14 +771,14 @@ bool    ImGui_ImplDX12_CreateDeviceObjects()
     {
         D3D12_BLEND_DESC& desc = psoDesc.BlendState;
         desc.AlphaToCoverageEnable = false;
-        desc.RenderObject[0].BlendEnable = true;
-        desc.RenderObject[0].SrcBlend = D3D12_BLEND_SRC_ALPHA;
-        desc.RenderObject[0].DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
-        desc.RenderObject[0].BlendOp = D3D12_BLEND_OP_ADD;
-        desc.RenderObject[0].SrcBlendAlpha = D3D12_BLEND_ONE;
-        desc.RenderObject[0].DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
-        desc.RenderObject[0].BlendOpAlpha = D3D12_BLEND_OP_ADD;
-        desc.RenderObject[0].RenderObjectWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        desc.RenderTarget[0].BlendEnable = true;
+        desc.RenderTarget[0].SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        desc.RenderTarget[0].DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        desc.RenderTarget[0].BlendOp = D3D12_BLEND_OP_ADD;
+        desc.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_ONE;
+        desc.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        desc.RenderTarget[0].BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        desc.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     }
 
     // Create the rasterizer state

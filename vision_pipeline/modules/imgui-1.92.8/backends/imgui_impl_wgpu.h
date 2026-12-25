@@ -48,7 +48,7 @@ struct ImGui_ImplWGPU_InitInfo
 {
     WGPUDevice              Device = nullptr;
     int                     NumFramesInFlight = 3;
-    WGPUTextureFormat       RenderObjectFormat = WGPUTextureFormat_Undefined;
+    WGPUTextureFormat       RenderTargetFormat = WGPUTextureFormat_Undefined;
     WGPUTextureFormat       DepthStencilFormat = WGPUTextureFormat_Undefined;
     WGPUMultisampleState    PipelineMultisampleState = {};
 
