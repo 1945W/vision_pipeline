@@ -23,12 +23,12 @@
     <ClCompile Include="depth\depth_anything_trt.cpp" />
     <ClCompile Include="depth\depth_mask.cpp" />
     <ClCompile Include="depth\depth_utils.cpp" />
-    <ClCompile Include="detector\detection_buffer.cpp" />
-    <ClCompile Include="detector\trt_detector.cpp">
+    <ClCompile Include="object_detection\detection_buffer.cpp" />
+    <ClCompile Include="object_detection\trt_detector.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='DML|x64'">true</ExcludedFromBuild>
     </ClCompile>
-    <ClCompile Include="detector\dml_detector.cpp" />
-    <ClCompile Include="detector\postProcess.cpp">
+    <ClCompile Include="object_detection\dml_detector.cpp" />
+    <ClCompile Include="object_detection\postProcess.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='DML|x64'">false</ExcludedFromBuild>
     </ClCompile>
     <ClCompile Include="imgui\imgui.cpp" />
@@ -50,20 +50,20 @@
     <ClCompile Include="modules\serial\src\impl\win.cc" />
     <ClCompile Include="modules\serial\src\impl\list_ports\list_ports_win.cc" />
     <ClCompile Include="modules\makcu\src\serialport.cpp" />
-    <ClCompile Include="mouse\ghub.cpp" />
-    <ClCompile Include="mouse\hid.c" />
-    <ClCompile Include="mouse\KmboxAConnection.cpp" />
-    <ClCompile Include="mouse\kmboxA.cpp" />
-    <ClCompile Include="mouse\kmboxNetConnection.cpp" />
-    <ClCompile Include="mouse\kmbox_net\kmboxNet.cpp" />
-    <ClCompile Include="mouse\Makcu.cpp" />
-    <ClCompile Include="mouse\MouseInput.cpp" />
-    <ClCompile Include="mouse\mouse.cpp" />
-    <ClCompile Include="mouse\rzctl.cpp" />
-    <ClCompile Include="mouse\Teensy41RawHid.cpp" />
-    <ClCompile Include="mouse\Arduino.cpp" />
-    <ClCompile Include="mouse\RP2350.cpp" />
-    <ClCompile Include="mouse\vision_pipelineObject.cpp" />
+    <ClCompile Include="input_devices\ghub.cpp" />
+    <ClCompile Include="input_devices\hid.c" />
+    <ClCompile Include="input_devices\KmboxAConnection.cpp" />
+    <ClCompile Include="input_devices\kmboxA.cpp" />
+    <ClCompile Include="input_devices\kmboxNetConnection.cpp" />
+    <ClCompile Include="input_devices\kmbox_net\kmboxNet.cpp" />
+    <ClCompile Include="input_devices\Makcu.cpp" />
+    <ClCompile Include="input_devices\MouseInput.cpp" />
+    <ClCompile Include="input_devices\mouse.cpp" />
+    <ClCompile Include="input_devices\rzctl.cpp" />
+    <ClCompile Include="input_devices\Teensy41RawHid.cpp" />
+    <ClCompile Include="input_devices\Arduino.cpp" />
+    <ClCompile Include="input_devices\RP2350.cpp" />
+    <ClCompile Include="input_devices\trackerTarget.cpp" />
     <ClCompile Include="nodes\node_graph.cpp" />
     <ClCompile Include="mcp\workflow_host.cpp" />
     <ClCompile Include="nodes\preview_image.cpp" />
@@ -105,13 +105,13 @@
     <ClInclude Include="depth\model_path.h" />
     <ClInclude Include="depth\depth_mask.h" />
     <ClInclude Include="depth\depth_utils.h" />
-    <ClInclude Include="detector\cuda_preprocess.h" />
-    <ClInclude Include="detector\detection_buffer.h" />
-    <ClInclude Include="detector\trt_detector.h">
+    <ClInclude Include="object_detection\cuda_preprocess.h" />
+    <ClInclude Include="object_detection\detection_buffer.h" />
+    <ClInclude Include="object_detection\trt_detector.h">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='DML|x64'">true</ExcludedFromBuild>
     </ClInclude>
-    <ClInclude Include="detector\dml_detector.h" />
-    <ClInclude Include="detector\postProcess.h">
+    <ClInclude Include="object_detection\dml_detector.h" />
+    <ClInclude Include="object_detection\postProcess.h">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='DML|x64'">false</ExcludedFromBuild>
     </ClInclude>
     <ClInclude Include="imgui\imconfig.h" />
@@ -129,22 +129,22 @@
     <ClInclude Include="mem\gpu_resource_manager.h" />
     <ClInclude Include="modules\makcu\include\makcu.h" />
     <ClInclude Include="modules\makcu\include\serialport.h" />
-    <ClInclude Include="mouse\ghub.h" />
-    <ClInclude Include="mouse\hidapi.h" />
-    <ClInclude Include="mouse\KmboxAConnection.h" />
-    <ClInclude Include="mouse\kmboxA.h" />
-    <ClInclude Include="mouse\kmboxNetConnection.h" />
-    <ClInclude Include="mouse\kmbox_net\HidTable.h" />
-    <ClInclude Include="mouse\kmbox_net\kmboxNet.h" />
-    <ClInclude Include="mouse\kmbox_net\picture.h" />
-    <ClInclude Include="mouse\Makcu.h" />
-    <ClInclude Include="mouse\MouseInput.h" />
-    <ClInclude Include="mouse\mouse.h" />
-    <ClInclude Include="mouse\rzctl.h" />
-    <ClInclude Include="mouse\Teensy41RawHid.h" />
-    <ClInclude Include="mouse\Arduino.h" />
-    <ClInclude Include="mouse\RP2350.h" />
-    <ClInclude Include="mouse\vision_pipelineObject.h" />
+    <ClInclude Include="input_devices\ghub.h" />
+    <ClInclude Include="input_devices\hidapi.h" />
+    <ClInclude Include="input_devices\KmboxAConnection.h" />
+    <ClInclude Include="input_devices\kmboxA.h" />
+    <ClInclude Include="input_devices\kmboxNetConnection.h" />
+    <ClInclude Include="input_devices\kmbox_net\HidTable.h" />
+    <ClInclude Include="input_devices\kmbox_net\kmboxNet.h" />
+    <ClInclude Include="input_devices\kmbox_net\picture.h" />
+    <ClInclude Include="input_devices\Makcu.h" />
+    <ClInclude Include="input_devices\MouseInput.h" />
+    <ClInclude Include="input_devices\mouse.h" />
+    <ClInclude Include="input_devices\rzctl.h" />
+    <ClInclude Include="input_devices\Teensy41RawHid.h" />
+    <ClInclude Include="input_devices\Arduino.h" />
+    <ClInclude Include="input_devices\RP2350.h" />
+    <ClInclude Include="input_devices\trackerTarget.h" />
     <ClInclude Include="overlay\export_job.h" />
     <ClInclude Include="overlay\source_choices.h" />
     <ClInclude Include="keyboard\graph_key_state.h" />
@@ -190,7 +190,7 @@
     <AppxManifest Include="Package.appxmanifest" />
   </ItemGroup>
   <ItemGroup Condition="'$(Configuration)|$(Platform)'=='CUDA|x64'">
-    <CudaCompile Include="detector\cuda_preprocess.cu" />
+    <CudaCompile Include="object_detection\cuda_preprocess.cu" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>16.0</VCProjectVersion>
@@ -239,13 +239,13 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='CUDA|x64'">
     <LinkIncremental>false</LinkIncremental>
-    <IncludePath>$(MSBuildProjectDirectory)\modules\serial\include;$(MSBuildProjectDirectory)\modules\makcu\include;$(MSBuildProjectDirectory);$(MSBuildProjectDirectory)\imgui;$(MSBuildProjectDirectory)\keyboard;$(MSBuildProjectDirectory)\config;$(MSBuildProjectDirectory)\tensorrt;$(MSBuildProjectDirectory)\detector;$(MSBuildProjectDirectory)\mouse;$(MSBuildProjectDirectory)\overlay;$(MSBuildProjectDirectory)\capture;$(MSBuildProjectDirectory)\modules\opencv\build\install\include;$(WindowsSDK_IncludePath);$(WindowsSDK_IncludePath)\cppwinrt;$(MSBuildProjectDirectory)\modules\TensorRT-10.14.1.48\include;include;$(ProgramW6432)\NVIDIA GPU Computing Toolkit\CUDA\v13.1\include;$(ProgramW6432)\NVIDIA\CUDNN\v9.17\include\13.1;$(IncludePath)</IncludePath>
+    <IncludePath>$(MSBuildProjectDirectory)\modules\serial\include;$(MSBuildProjectDirectory)\modules\makcu\include;$(MSBuildProjectDirectory);$(MSBuildProjectDirectory)\imgui;$(MSBuildProjectDirectory)\keyboard;$(MSBuildProjectDirectory)\config;$(MSBuildProjectDirectory)\tensorrt;$(MSBuildProjectDirectory)\object_detection;$(MSBuildProjectDirectory)\input_devices;$(MSBuildProjectDirectory)\overlay;$(MSBuildProjectDirectory)\capture;$(MSBuildProjectDirectory)\nodes;$(MSBuildProjectDirectory)\mcp;$(MSBuildProjectDirectory)\modules\opencv\build\cuda\install\include;$(WindowsSDK_IncludePath);$(WindowsSDK_IncludePath)\cppwinrt;$(MSBuildProjectDirectory)\modules\TensorRT-10.14.1.48\include;include;$(ProgramW6432)\NVIDIA GPU Computing Toolkit\CUDA\v13.1\include;$(ProgramW6432)\NVIDIA\CUDNN\v9.17\include\13.1;$(IncludePath)</IncludePath>
     <LibraryPath>$(MSBuildProjectDirectory)\modules\glfw-3.4.bin.WIN64\lib-vc2019;$(MSBuildProjectDirectory)\modules\opencv\build\install\x64\vc17\lib;$(MSBuildProjectDirectory)\modules\\TensorRT-10.14.1.48\lib;$(ProgramW6432)\NVIDIA GPU Computing Toolkit\CUDA\v13.1\lib\x64;$(ProgramW6432)\NVIDIA\CUDNN\v9.17\lib\13.1;$(LibraryPath)</LibraryPath>
     <ObjectName>ai</ObjectName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DML|x64'">
     <LinkIncremental>false</LinkIncremental>
-    <IncludePath>$(MSBuildProjectDirectory)\modules\serial\include;$(MSBuildProjectDirectory)\modules\makcu\include;$(MSBuildProjectDirectory);$(MSBuildProjectDirectory)\imgui;$(MSBuildProjectDirectory)\keyboard;$(MSBuildProjectDirectory)\config;$(MSBuildProjectDirectory)\detector;$(MSBuildProjectDirectory)\mouse;$(MSBuildProjectDirectory)\overlay;$(MSBuildProjectDirectory)\capture;$(MSBuildProjectDirectory)\modules\opencv\prebuilt\opencv\build\include;$(MSBuildProjectDirectory)\modules\opencv\build\install\include;$(WindowsSDK_IncludePath);$(WindowsSDK_IncludePath)\cppwinrt;include;$(IncludePath)</IncludePath>
+    <IncludePath>$(MSBuildProjectDirectory)\modules\serial\include;$(MSBuildProjectDirectory)\modules\makcu\include;$(MSBuildProjectDirectory);$(MSBuildProjectDirectory)\imgui;$(MSBuildProjectDirectory)\keyboard;$(MSBuildProjectDirectory)\config;$(MSBuildProjectDirectory)\object_detection;$(MSBuildProjectDirectory)\input_devices;$(MSBuildProjectDirectory)\overlay;$(MSBuildProjectDirectory)\capture;$(MSBuildProjectDirectory)\nodes;$(MSBuildProjectDirectory)\mcp;$(MSBuildProjectDirectory)\modules\opencv\build\dml\include;$(WindowsSDK_IncludePath);$(WindowsSDK_IncludePath)\cppwinrt;include;$(IncludePath)</IncludePath>
     <LibraryPath>$(MSBuildProjectDirectory)\modules\glfw-3.4.bin.WIN64\lib-vc2019;$(MSBuildProjectDirectory)\modules\opencv\prebuilt\opencv\build\x64\vc16\lib;$(MSBuildProjectDirectory)\modules\opencv\build\install\x64\vc17\lib;$(LibraryPath)</LibraryPath>
     <ObjectName>ai</ObjectName>
   </PropertyGroup>

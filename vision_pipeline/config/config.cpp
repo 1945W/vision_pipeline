@@ -660,7 +660,7 @@ bool Config::saveConfig(const std::string& filename)
     }
 
     file << "# An explanation of the options can be found at:\n";
-    file << "# https://github.com/blob/main/docs/config.md\n\n";
+    file << "# https://github.com/1945W/vision_pipeline/blob/main/docs/config.md\n\n";
 
     // Capture
     file << "# Capture\n"

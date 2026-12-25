@@ -155,7 +155,16 @@ void process()
     std::shared_ptr<Request> request;
     {std::lock_guard<std::mutex> lock(host.mutex);if(host.requests.empty())return;request=std::move(host.requests.front());host.requests.pop_front();}
     int queued=0;if(!request->state.compare_exchange_strong(queued,1))return;
-    try{request->reply.set_value(host.handler(request->text));}
+    std::function<std::string(const std::string&)> handler;
+    {std::lock_guard<std::mutex> lock(host.mutex);handler=host.handler;}
+    std::string reply;
+    if(!handler)reply="{\"ok\":false,\"error\":\"MCP request failed: host is unavailable.\"}";
+    else
+    {
+        try{reply=handler(request->text);}
+        catch(...){reply="{\"ok\":false,\"error\":\"MCP request failed.\"}";}
+    }
+    try{request->reply.set_value(std::move(reply));}
     catch(...){request->reply.set_value("{\"ok\":false,\"error\":\"MCP request failed.\"}");}
     std::lock_guard<std::mutex> lock(host.mutex);++host.state.calls;
 }

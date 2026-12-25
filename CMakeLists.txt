@@ -333,6 +333,14 @@ else()
     )
 endif()
 
+if(NOT EXISTS "${SRC_DIR}/modules/serial/src/serial.cc" OR
+   NOT EXISTS "${SRC_DIR}/modules/serial/include/serial/serial.h")
+    message(FATAL_ERROR
+        "The serial module is not prepared.\n"
+        "Run: powershell -ExecutionPolicy Bypass -File tools/build_dml.ps1\n"
+        "or:  powershell -ExecutionPolicy Bypass -File tools/build_cuda.ps1")
+endif()
+
 add_library(serial_embedded STATIC
     "${SRC_DIR}/modules/serial/src/serial.cc"
     "${SRC_DIR}/modules/serial/src/impl/win.cc"
