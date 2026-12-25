@@ -19,9 +19,22 @@ jobs:
       - name: Collect Artifacts
         shell: pwsh
         run: |
+          $output = "build/dml/Release"
+          if (-not (Test-Path "$output/ai.exe")) { throw "Built executable not found: $output/ai.exe" }
           New-Item -ItemType Directory -Force -Path "release_package" | Out-Null
-          Get-ChildItem -Recurse -File -Include ai.exe,*.dll | Where-Object { $_.FullName -notmatch '\\modules\\' -and $_.FullName -notmatch '\\_downloads\\' -and $_.FullName -notmatch '\\release_package\\' } | Copy-Item -Destination "release_package" -Force
+          Copy-Item "$output/ai.exe" "release_package/"
+          Get-ChildItem "$output/*.dll" -File | Copy-Item -Destination "release_package/" -Force
+          Copy-Item "vision_pipeline/depth_models" "release_package/depth_models" -Recurse
+          New-Item -ItemType Directory -Force -Path "release_package/models" | Out-Null
+      - name: Smoke test packaged executable
+        shell: pwsh
+        run: |
+          & ./release_package/ai.exe --benchmark-help
+          if ($LASTEXITCODE -ne 0) { throw "Packaged executable failed with exit code $LASTEXITCODE" }
       - uses: actions/upload-artifact@v4
         with:
           name: vision-pipeline-dml
           path: release_package/
+      - name: Run tests
+        shell: pwsh
+        run: ctest --test-dir build/dml -C Release --output-on-failure

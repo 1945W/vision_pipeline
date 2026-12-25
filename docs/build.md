@@ -127,8 +127,9 @@ next to `ai.exe`, including:
 
 MAKCU devices use the Windows COM-port API directly and do not require a
 separate Medius SDK. The Windows DML workflow builds the Release x64 executable
-and uploads a ready-to-run artifact containing the runtime DLLs and
-`models` / `depth_models` directories.
+and uploads an artifact containing the runtime DLLs and bundled `depth_models`.
+It does not include a detector model: add a compatible ONNX model in the
+`models` directory beside `ai.exe` before enabling detector inference.
 
 ## 8. Advanced CMake Overrides
 
