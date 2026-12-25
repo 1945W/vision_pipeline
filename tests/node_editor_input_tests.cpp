@@ -955,6 +955,7 @@ void testAllyPanelSettingsApplyToActiveWorkflows()
     };
     workspace.graphs[1].enabled=false;
     workspace.graphs[1].nodes={defaultNode(NodeKind::AutotrackingEnabled,1)};
+    workspace.graphs[1].nodes[0].parameters["enabled"]=1;
     workspace.graphs[3].nodes={
         defaultNode(NodeKind::CaptureSource,1),
         defaultNode(NodeKind::Inference,2)
