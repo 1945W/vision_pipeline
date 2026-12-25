@@ -444,8 +444,12 @@ target_include_directories(ai PRIVATE
     "${CMAKE_SOURCE_DIR}/vision_pipeline/modules/medius-capi/medius-capi-x86_64-pc-windows-msvc/include"
 )
 vision_pipeline_require_file(
-    "${CMAKE_SOURCE_DIR}/vision_pipeline/modules/medius-capi/medius-capi-x86_64-pc-windows-msvc/lib/medius_capi.lib"
-    "Medius static library"
+    "${CMAKE_SOURCE_DIR}/vision_pipeline/modules/medius-capi/medius-capi-x86_64-pc-windows-msvc/lib/medius_capi.dll.lib"
+    "Medius import library"
+)
+vision_pipeline_require_file(
+    "${CMAKE_SOURCE_DIR}/vision_pipeline/modules/medius-capi/medius-capi-x86_64-pc-windows-msvc/lib/medius_capi.dll"
+    "Medius runtime DLL"
 )
 
 if(NOT vision_pipeline_USE_CUDA)
@@ -458,7 +462,7 @@ endif()
 target_link_libraries(ai PRIVATE
     serial_embedded
     "${vision_pipeline_OPENCV_LIBRARY}"
-    "${CMAKE_SOURCE_DIR}/vision_pipeline/modules/medius-capi/medius-capi-x86_64-pc-windows-msvc/lib/medius_capi.lib"
+    "${CMAKE_SOURCE_DIR}/vision_pipeline/modules/medius-capi/medius-capi-x86_64-pc-windows-msvc/lib/medius_capi.dll.lib"
     d3d11
     dxgi
     dwmapi
