@@ -26,6 +26,11 @@ jobs:
           Get-ChildItem "$output/*.dll" -File | Copy-Item -Destination "release_package/" -Force
           Copy-Item "vision_pipeline/depth_models" "release_package/depth_models" -Recurse
           New-Item -ItemType Directory -Force -Path "release_package/models" | Out-Null
+      - name: Smoke test packaged executable
+        shell: pwsh
+        run: |
+          & ./release_package/ai.exe --benchmark-help
+          if ($LASTEXITCODE -ne 0) { throw "Packaged executable failed with exit code $LASTEXITCODE" }
       - uses: actions/upload-artifact@v4
         with:
           name: vision-pipeline-dml
