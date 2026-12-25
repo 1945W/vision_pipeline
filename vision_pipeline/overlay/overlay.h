@@ -13,6 +13,8 @@
 #include "cv_vision_pipeline.h"
 #include "window_geometry.h"
 
+struct ID3D11RenderTargetView;
+
 extern ID3D11Device* g_pd3dDevice;
 extern ID3D11DeviceContext* g_pd3dDeviceContext;
 extern IDXGISwapChain1* g_pSwapChain;
