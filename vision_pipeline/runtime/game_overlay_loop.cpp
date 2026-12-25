@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include "path_utf8.h"
 #include <map>
 #include <mutex>
 #include <optional>
@@ -174,7 +175,7 @@ void drawPacket(const NodeVision::OverlayPacket& packet,int screenWidth,int scre
     }
     if(flag(node,"game_overlay_icon_enabled")&&!resource.icon&&!iconPath.empty())
     {
-        try{resource.icon=gameOverlayPtr->LoadImageFromFile(std::filesystem::u8path(iconPath).wstring());g_iconLastError=resource.icon?std::string():"Could not load graph overlay icon: "+iconPath;}
+        try{resource.icon=gameOverlayPtr->LoadImageFromFile(vision_pipeline::utf8Path(iconPath).wstring());g_iconLastError=resource.icon?std::string():"Could not load graph overlay icon: "+iconPath;}
         catch(const std::exception& error){g_iconLastError=error.what();}
     }
     if(packet.detections)for(const auto& detection:packet.detections->objects)

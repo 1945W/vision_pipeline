@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include "path_utf8.h"
+
 namespace
 {
 int editorOptionPin(NodeKind kind,const char* key)
@@ -250,7 +252,7 @@ void testModelListsApplyUndoAndRefreshAcrossZoom()
         gestureScenario="Model list selection at zoom "+std::to_string(zoom);
         EditorHarness h;TemporaryWorkspace files;std::filesystem::create_directory("models");std::filesystem::create_directory("depth_models");
         for(const char* name:{"a.engine","b.onnx","c.ONNX","skip.txt"}){std::ofstream file(std::filesystem::path("models")/name);file<<"model fixture";}
-        {std::ofstream file(std::filesystem::path("models")/std::filesystem::u8path(u8"глубина.onnx"));file<<"model fixture";}
+        {std::ofstream file(std::filesystem::path("models")/vision_pipeline::utf8Path("глубина.onnx"));file<<"model fixture";}
         {std::ofstream file("depth_models/legacy.plan");file<<"model fixture";}
         std::filesystem::create_directory("models/not-a-file.onnx");
         h.graphIndex=3;h.graph().zoom=zoom;editor.viewMode=1;auto node=defaultNode(kind,1,32,0);node.width=416;

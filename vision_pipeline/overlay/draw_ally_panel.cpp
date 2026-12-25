@@ -13,6 +13,7 @@
 #include "overlay/draw_settings.h"
 #include "overlay/node_editor.h"
 #include "overlay/node_preview.h"
+#include "path_utf8.h"
 #include "overlay/overlay.h"
 
 #include <algorithm>
@@ -39,7 +40,7 @@ std::vector<ModelChoice> findModels()
     {
         if (!it->is_regular_file(error) || it->path().extension() != ".onnx")
             continue;
-        const auto name = it->path().filename().u8string();
+        const auto name = vision_pipeline::utf8String(it->path().filename());
         models.push_back({name, name});
     }
     std::sort(models.begin(), models.end(),
@@ -186,7 +187,7 @@ void draw_ally_panel()
         config.capture_method == "virtual_camera", statusWidth);
     ImGui::SameLine();
 
-    std::string modelName = std::filesystem::path(config.ai_model).filename().u8string();
+    std::string modelName = vision_pipeline::utf8String(std::filesystem::path(config.ai_model).filename());
     bool detectorReady = false;
     double inferenceMs = 0.0;
 #ifdef USE_CUDA
@@ -300,7 +301,7 @@ void draw_ally_panel()
     std::vector<const char*> modelItems;
     for (const auto& model : models)
         modelItems.push_back(model.label.c_str());
-    std::string selectedModel = std::filesystem::path(config.ai_model).filename().u8string();
+    std::string selectedModel = vision_pipeline::utf8String(std::filesystem::path(config.ai_model).filename());
     int modelIndex = -1;
     for (int i = 0; i < static_cast<int>(models.size()); ++i)
         if (models[i].label == selectedModel)

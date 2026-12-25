@@ -17,6 +17,7 @@
 
 #include "nvinf.h"
 #include "trt_monitor.h"
+#include "path_utf8.h"
 
 Logger gLogger;
 
@@ -71,7 +72,7 @@ nvinfer1::IBuilderConfig* createBuilderConfig(nvinfer1::IBuilder* builder)
 nvinfer1::ICudaEngine* loadEngineFromFile(const std::string& engineFile, nvinfer1::IRuntime* runtime)
 {
     if(!runtime)return nullptr;
-    std::ifstream file(std::filesystem::u8path(engineFile), std::ios::binary);
+    std::ifstream file(vision_pipeline::utf8Path(engineFile), std::ios::binary);
     if (!file.good())
     {
         std::cerr << "[TensorRT] Error opening the engine file: " << engineFile << std::endl;
@@ -105,7 +106,7 @@ std::string trtEngineCachePath(const std::string& onnxFile, const TrtBuildOption
         << '|' << options.minProfileSize << '|' << options.optProfileSize << '|' << options.maxProfileSize;
     if(options.fixedInputSize)identity << '|' << options.inputWidth << 'x' << options.inputHeight;
     std::error_code error;
-    const std::filesystem::path path=std::filesystem::u8path(onnxFile);
+    const std::filesystem::path path=vision_pipeline::utf8Path(onnxFile);
     const auto modified=std::filesystem::last_write_time(path,error);
     if(!error)identity << '|' << modified.time_since_epoch().count();
     error.clear();

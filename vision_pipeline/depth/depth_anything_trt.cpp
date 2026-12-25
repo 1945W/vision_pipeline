@@ -39,9 +39,9 @@ namespace depth_anything
 
         std::string MakeEnginePathFromOnnx(const std::string& onnxPath)
         {
-            std::filesystem::path enginePath=std::filesystem::u8path(onnxPath);
+            std::filesystem::path enginePath=vision_pipeline::utf8Path(onnxPath);
             enginePath.replace_extension(".engine");
-            return enginePath.u8string();
+            return vision_pipeline::utf8String(enginePath);
         }
 
         bool CheckCuda(cudaError_t status, const char* action, std::string& last_error)
@@ -157,7 +157,7 @@ namespace depth_anything
             return false;
         }
 
-        if (!std::filesystem::exists(std::filesystem::u8path(resolvedPath)))
+        if (!std::filesystem::exists(vision_pipeline::utf8Path(resolvedPath)))
         {
             last_error = "Depth model file not found: " + resolvedPath;
             return false;
@@ -348,7 +348,7 @@ namespace depth_anything
             return false;
         }
 
-        if (!std::filesystem::exists(std::filesystem::u8path(resolvedPath)))
+        if (!std::filesystem::exists(vision_pipeline::utf8Path(resolvedPath)))
         {
             last_error = "Depth model file not found: " + resolvedPath;
             return false;
@@ -573,7 +573,7 @@ namespace depth_anything
             return true;
         }
 
-        std::ifstream engineStream(std::filesystem::u8path(modelPath), std::ios::binary);
+        std::ifstream engineStream(vision_pipeline::utf8Path(modelPath), std::ios::binary);
         if (!engineStream.is_open())
         {
             last_error = "Unable to open depth engine: " + modelPath;
@@ -791,7 +791,7 @@ namespace depth_anything
             last_error = "Failed to serialize depth engine.";
             return false;
         }
-        std::ofstream file(std::filesystem::u8path(engine_path), std::ios::binary | std::ios::out);
+        std::ofstream file(vision_pipeline::utf8Path(engine_path), std::ios::binary | std::ios::out);
         if (!file.is_open())
         {
             last_error = "Unable to write depth engine: " + engine_path;

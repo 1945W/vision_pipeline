@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cwchar>
 #include <filesystem>
+#include "path_utf8.h"
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -225,7 +226,7 @@ bool fileExists(const std::string& path)
     std::filesystem::path fsPath;
     try
     {
-        fsPath = std::filesystem::u8path(path);
+        fsPath = vision_pipeline::utf8Path(path);
     }
     catch (...)
     {

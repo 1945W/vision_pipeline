@@ -465,15 +465,15 @@ public:
 private:
     struct Program;
     struct ConfigurationSnapshot;
-    std::shared_ptr<const Program> program_;
+    std::atomic<std::shared_ptr<const Program>> program_;
     mutable std::mutex publishMutex_;
     mutable std::mutex telemetryMutex_;
     Telemetry telemetry_;
     std::atomic<bool> telemetryEnabled_{true};
     std::atomic<std::int64_t> remoteTelemetryUntil_{0};
-    std::shared_ptr<const std::vector<int>> previewNodes_;
+    std::atomic<std::shared_ptr<const std::vector<int>>> previewNodes_;
     std::atomic<std::int64_t> previewTouched_{0};
-    std::shared_ptr<const ConfigurationSnapshot> configurationSnapshot_;
+    std::atomic<std::shared_ptr<const ConfigurationSnapshot>> configurationSnapshot_;
     std::mutex configurationMutex_;
     std::map<int,std::string> configurationErrors_;
     struct EventState { bool previous = false; bool toggled = false; bool reseed = false; std::uint64_t tick=0; };

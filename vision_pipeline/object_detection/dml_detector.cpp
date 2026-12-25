@@ -13,6 +13,7 @@
 #include <dxgi.h>
 #include <utility>
 #include <filesystem>
+#include "path_utf8.h"
 #include <memory>
 #include <unordered_map>
 #include <stdexcept>
@@ -275,7 +276,7 @@ bool DirectMLDetector::tryInitializeModel(
     try
     {
         Ort::SessionOptions options = createSessionOptions(useDirectML, graphOptimizationLevel);
-        std::wstring model_path_wide=std::filesystem::u8path(model_path).wstring();
+        std::wstring model_path_wide=vision_pipeline::utf8Path(model_path).wstring();
         Ort::Session newSession(env, model_path_wide.c_str(), options);
 
         std::string newInputName = newSession.GetInputNameAllocated(0, allocator).get();

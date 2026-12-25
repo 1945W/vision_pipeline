@@ -7,6 +7,7 @@
 #include "runtime/input_state.h"
 #include "detection_buffer.h"
 #include "mouse.h"
+#include "path_utf8.h"
 #include <opencv2/imgproc.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <algorithm>
@@ -290,7 +291,7 @@ bool screenshot(int nodeKey,const FrameStream& frame,const Node& node)
         std::transform(format.begin(),format.end(),format.begin(),[](unsigned char value){return static_cast<char>(std::tolower(value));});
         if(format=="jpeg")format="jpg";
         if(format!="png"&&format!="jpg")throw std::runtime_error("Screenshot format must be png or jpg.");
-        const auto directory=std::filesystem::u8path(textParameter(node,"output_dir"));
+        const auto directory=vision_pipeline::utf8Path(textParameter(node,"output_dir"));
         if(directory.empty())throw std::runtime_error("Choose an output folder for this screenshot node.");
         std::filesystem::create_directories(directory);
         const auto timestamp=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
