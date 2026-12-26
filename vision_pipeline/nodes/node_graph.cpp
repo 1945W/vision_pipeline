@@ -732,7 +732,9 @@ const std::vector<Definition>& definitions()
     defs.push_back({K::CurrentFrame,"Frame input","Vision","Read the current frame from the active capture workflow.",{},{{"Frame",T::Frame}}});
     defs.push_back({K::MouseCalibration,"Mouse calibration","Mouse","Convert one device count to screen pixels using this node's mouse profile and the current capture dimensions. Connect to Stabilization movement.",{},{{"Pixels per count",T::Point}}});
     defs.push_back({K::StabilizationProfileOutput,"Stabilization movement (local profile)","Outputs","Stabilization output with its own calibration. Preserves old graphs at the node limit; use Mouse calibration and Stabilization movement for separate cards.",{{"Enable",T::Boolean},{"Strength",T::Number}}, {}});
-    defs.push_back({K::ChooseObject,"Nearest Object","Objects","Select the nearest candidate. Filter classes and choose the tracking point in separate nodes.",{{"Detections",T::Detections}},{{"Object",T::Object}}});
+    defs.push_back({K::ChooseObject,"Nearest Object","Objects","Select the nearest candidate. Filter classes and choose the tracking point in separate nodes.",{{"Detections",T::Detections}},{{"Object",T::Object}},
+        {{"tracking_smoothing","Tracking smoothing",0,0,20},{"target_deadzone","Target center deadzone",0,0,20},
+         {"target_switch_delay_ms","Target switch delay (ms)",150,0,5000,P::Integer}}});
     defs.push_back({K::TrackDetections,"Track Object","Objects","Associate detections and keep the selected track. Geometry, velocity, offsets and prediction are separate graph stages.",{{"Detections",T::Detections},{"Lock",T::Boolean}},{{"Object",T::Object}}});
     defs.push_back({K::BoxPoint,"Point in box","Geometry","Position + Size * Anchor. Anchor uses relative coordinates, for example 0.5, 0.5 for the center.",{{"Position",T::Point},{"Size",T::Point},{"Anchor",T::Point}},{{"Point",T::Point}}});
     defs.push_back({K::ObjectAnchor,"tracking offsets","Objects","Choose the relative head/body anchor from the connected class ID.",{{"Class",T::Integer},{"Body offset",T::Float,"body_y_offset"},{"Head offset",T::Float,"head_y_offset"}},{{"Anchor",T::Point}}});
@@ -797,12 +799,17 @@ const std::vector<Definition>& definitions()
         {"filter_classes","Filter body/head classes",legacy?1.0:0.0,0,1,P::Boolean},
         {"prefer_head","Prefer head class",legacy?1.0:0.0,0,1,P::Boolean},
         {"merge_head_body","Merge head/body tracks",legacy?1.0:0.0,0,1,P::Boolean},
-        {"max_missed_frames","Maximum missed frames",6,0,120,P::Integer}}; };
+        {"max_missed_frames","Maximum missed frames",6,0,120,P::Integer},
+        {"tracking_smoothing","Tracking smoothing",0,0,20},
+        {"target_deadzone","Target center deadzone",0,0,20},
+        {"target_switch_delay_ms","Target switch delay (ms)",150,0,5000,P::Integer}}; };
     defs[static_cast<size_t>(K::Object)].parameters=selection(true,2);
     defs[static_cast<size_t>(K::Object)].parameters.push_back({"legacy_camera_compensation","Legacy camera compensation",1,0,1,P::Boolean});
     defs[static_cast<size_t>(K::ObjectNearest)].parameters=selection(false,1);
     defs[static_cast<size_t>(K::ObjectTracker)].parameters=selection(false,2);
-    defs[static_cast<size_t>(K::TrackDetections)].parameters={{"class_player","Body class",0,0,100000,P::Integer},{"class_head","Head class",1,0,100000,P::Integer},{"max_missed_frames","Missed frame limit",6,0,120,P::Integer}};
+    defs[static_cast<size_t>(K::TrackDetections)].parameters={{"class_player","Body class",0,0,100000,P::Integer},{"class_head","Head class",1,0,100000,P::Integer},{"max_missed_frames","Missed frame limit",6,0,120,P::Integer},
+        {"tracking_smoothing","Tracking smoothing",0,0,20},{"target_deadzone","Target center deadzone",0,0,20},
+        {"target_switch_delay_ms","Target switch delay (ms)",150,0,5000,P::Integer}};
     for(const auto& entry:std::vector<std::pair<K,const char*>>{{K::Object,"Object (combined)"},{K::ObjectNearest,"Nearest Object (combined)"},{K::ObjectTracker,"Track Object (combined)"},
         {K::trackingPoint,"tracking point (combined)"},{K::ScopeCheck,"Scope check (combined)"},{K::Prediction,"Prediction (combined)"}})
     {defs[static_cast<size_t>(entry.first)].title=entry.second;defs[static_cast<size_t>(entry.first)].category="Combined nodes";}

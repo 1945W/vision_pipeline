@@ -33,6 +33,9 @@ public:
     float head_y_offset;
     bool auto_tracking;
     bool tracker_enabled;
+    float tracking_smoothing;
+    float target_deadzone;
+    int target_switch_delay_ms;
 
     // Mouse
     int fovX;
