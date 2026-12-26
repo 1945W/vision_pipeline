@@ -1042,6 +1042,7 @@ void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
     for(const auto& entry:std::vector<std::pair<int,K>>{{1,K::Detections},{2,K::ObjectTracker},
         {3,K::Boolean},{4,K::ObjectObserved},{5,K::AutoTriggerOutput}})
         graph.nodes.push_back(NodeGraph::defaultNode(entry.second,entry.first));
+    graph.nodes[2].value=1;
     graph.nodes[1].parameters["tracking_smoothing"]=3.0;
     graph.nodes[1].parameters["target_deadzone"]=20.0;
     graph.links={{1,0,2,0},{3,0,2,1},{2,0,4,0},{4,0,5,0},{2,0,5,1}};
