@@ -306,4 +306,15 @@ static void applyStarterLayout(Graph& graph)
         };
         graph.panX=484.2960205078125f;graph.panY=475.86532592773438f;graph.zoom=0.37615114450454712f;break;
     }
+    for(auto& group:graph.groups)for(int id:group.nodes)
+    {
+        const auto node=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const Node& entry){return entry.id==id;});
+        if(node==graph.nodes.end())continue;
+        const float right=std::max(group.x+group.width,node->x+Layout::width(*node)+Layout::Grid);
+        const float bottom=std::max(group.y+group.height,node->y+Layout::height(*node,true)+Layout::Grid);
+        group.x=std::min(group.x,std::floor((node->x-Layout::Grid)/Layout::Grid)*Layout::Grid);
+        group.y=std::min(group.y,std::floor((node->y-2*Layout::Grid)/Layout::Grid)*Layout::Grid);
+        group.width=Layout::up(right-group.x);
+        group.height=Layout::up(bottom-group.y);
+    }
 }

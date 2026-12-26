@@ -74,6 +74,7 @@ struct Point { double x = 0.0; double y = 0.0; };
 struct CalibrationData
 {
     Point degreesPerPixel,countsPerDegree,pixelsPerCount;
+    double verticalSensitivityRatio=1.0;
     bool trackingEnabled=false;
     std::string profileName;
 };

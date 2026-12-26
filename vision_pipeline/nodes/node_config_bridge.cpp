@@ -116,6 +116,14 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
     const bool legacy = workspace.sourceVersion < 3;
     const bool seedVision = workspace.sourceVersion < 4 || seedDefaults;
     if (!legacy && !seedDefaults && !seedVision) return;
+    const bool hasTracker=config.tracker_enabled&&std::any_of(workspace.graphs.begin(),workspace.graphs.end(),[](const Graph& graph){
+        if(!graph.active||!graph.enabled)return false;
+        return std::any_of(graph.nodes.begin(),graph.nodes.end(),[](const Node& node){
+            return !node.disabled&&!node.bypassed&&
+                (node.kind==NodeKind::TrackDetections||node.kind==NodeKind::ObjectTracker||
+                 (node.kind==NodeKind::Object&&parameter(node,"mode")==2));
+        });
+    });
     const Config::GameProfile* profile = nullptr;
     const auto active = config.game_profiles.find(config.active_game);
     if (active != config.game_profiles.end()) profile = &active->second;
@@ -170,6 +178,8 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                     set("target_deadzone", config.target_deadzone);
                     set("target_switch_delay_ms", config.target_switch_delay_ms);
                 }
+                set("confidence_threshold", config.confidence_threshold);
+                set("sticky_lock", config.sticky_lock);
                 set("legacy_offsets", legacy && node.kind == NodeKind::Object);
                 set("legacy_camera_compensation", legacy && node.kind == NodeKind::Object);
                 if (legacy && node.kind == NodeKind::Object && node.value == 0) node.value = config.tracker_enabled ? 2 : 1;
@@ -189,6 +199,7 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
             case NodeKind::Prediction:
             case NodeKind::MotionEstimate:
             case NodeKind::PredictionTime:
+            case NodeKind::ProjectPoint:
             case NodeKind::FutureTrail:
                 set("lookahead", config.predictionInterval); set("kalman_enabled", config.kalman_enabled);
                 set("kalman_process_noise_position", config.kalman_process_noise_position);
@@ -202,6 +213,8 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                 set("kalman_reset_timeout_sec", config.kalman_reset_timeout_sec);
                 set("prediction_futurePositions", config.prediction_futurePositions);
                 set("draw_futurePositions", config.draw_futurePositions || config.game_overlay_draw_future);
+                set("prediction_lead", config.prediction_lead);
+                set("target_deadzone", config.target_deadzone);
                 break;
             case NodeKind::SpeedCurve:
                 set("min_speed", config.minSpeedMultiplier); set("max_speed", config.maxSpeedMultiplier);
@@ -213,6 +226,7 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
             case NodeKind::MouseDelta:
             case NodeKind::MouseProfile:
                 set("fov_x", config.fovX); set("fov_y", config.fovY);
+                set("xy_ratio", config.xy_ratio);
                 set("sens", profile ? profile->sens : 1); set("yaw", profile ? profile->yaw : 0.022);
                 set("pitch", profile ? profile->pitch : 0.022); set("fov_scaled", profile && profile->fovScaled);
                 set("base_fov", profile ? profile->baseFOV : 0);
@@ -244,6 +258,8 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                 break;
             case NodeKind::Inference:
                 setText("model_path",config.ai_model);
+                set("confidence_threshold",config.confidence_threshold*
+                    (hasTracker?1.0-0.5*config.sticky_lock/100.0:1.0));
 #ifdef USE_CUDA
                 setText("backend","TRT");set("use_cuda_graph",config.use_cuda_graph);set("use_pinned_memory",config.use_pinned_memory);
                 set("export_enable_fp16",config.export_enable_fp16);set("export_enable_fp8",config.export_enable_fp8);

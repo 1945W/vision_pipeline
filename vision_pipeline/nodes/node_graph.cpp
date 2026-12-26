@@ -734,7 +734,8 @@ const std::vector<Definition>& definitions()
     defs.push_back({K::StabilizationProfileOutput,"Stabilization movement (local profile)","Outputs","Stabilization output with its own calibration. Preserves old graphs at the node limit; use Mouse calibration and Stabilization movement for separate cards.",{{"Enable",T::Boolean},{"Strength",T::Number}}, {}});
     defs.push_back({K::ChooseObject,"Nearest Object","Objects","Select the nearest candidate. Filter classes and choose the tracking point in separate nodes.",{{"Detections",T::Detections}},{{"Object",T::Object}},
         {{"tracking_smoothing","Tracking smoothing",0,0,20},{"target_deadzone","Target center deadzone",0,0,20},
-         {"target_switch_delay_ms","Target switch delay (ms)",150,0,5000,P::Integer}}});
+         {"target_switch_delay_ms","Target switch delay (ms)",150,0,5000,P::Integer},
+         {"confidence_threshold","Acquisition confidence",0.15,0,1}}});
     defs.push_back({K::TrackDetections,"Track Object","Objects","Associate detections and keep the selected track. Geometry, velocity, offsets and prediction are separate graph stages.",{{"Detections",T::Detections},{"Lock",T::Boolean}},{{"Object",T::Object}}});
     defs.push_back({K::BoxPoint,"Point in box","Geometry","Position + Size * Anchor. Anchor uses relative coordinates, for example 0.5, 0.5 for the center.",{{"Position",T::Point},{"Size",T::Point},{"Anchor",T::Point}},{{"Point",T::Point}}});
     defs.push_back({K::ObjectAnchor,"tracking offsets","Objects","Choose the relative head/body anchor from the connected class ID.",{{"Class",T::Integer},{"Body offset",T::Float,"body_y_offset"},{"Head offset",T::Float,"head_y_offset"}},{{"Anchor",T::Point}}});
@@ -744,8 +745,8 @@ const std::vector<Definition>& definitions()
     defs.push_back({K::MotionVelocity,"Velocity","Motion","Read the estimated velocity in pixels per second. Estimation is shared with Filtered position.",{{"Motion",T::Motion}},{{"Velocity",T::Point}}});
     defs.push_back({K::MotionDamping,"Velocity damping","Motion","Read the sample's damping for the projection formula.",{{"Motion",T::Motion}},{{"Damping",T::Float}}});
     defs.push_back({K::MotionReady,"Motion ready","Motion","True after filter warmup. Connect to Project point to keep warmup behavior explicit.",{{"Motion",T::Motion}},{{"Ready",T::Boolean}}});
-    defs.push_back({K::PredictionTime,"Prediction time","Motion","Combine lookahead, measured observation delay and an extra time offset.",{{"Lookahead",T::Float,"lookahead"}},{{"Seconds",T::Float}}});
-    defs.push_back({K::ProjectPoint,"Project point","Motion","Project Position along Velocity for the requested time, with optional damping and warmup gating.",{{"Position",T::Point},{"Velocity",T::Point},{"Seconds",T::Float,"seconds"},{"Damping",T::Float,"damping"},{"Ready",T::Boolean,"ready"}},{{"Point",T::Point}}});
+    defs.push_back({K::PredictionTime,"Prediction time","Motion","Combine lookahead, measured observation delay and an extra time offset.",{{"Lookahead",T::Float,"lookahead"}},{{"Seconds",T::Float}},{{"prediction_lead","Velocity prediction lead",0,0,100,P::Integer},{"target_deadzone","Target center deadzone",0,0,20}}});
+    defs.push_back({K::ProjectPoint,"Project point","Motion","Project Position along Velocity for the requested time, with optional damping and warmup gating.",{{"Position",T::Point},{"Velocity",T::Point},{"Seconds",T::Float,"seconds"},{"Damping",T::Float,"damping"},{"Ready",T::Boolean,"ready"}},{{"Point",T::Point}},{{"prediction_lead","Velocity prediction lead",0,0,100,P::Integer},{"target_deadzone","Target center deadzone",0,0,20}}});
     defs.push_back({K::FutureTrail,"Future trail","Motion","Pass the point through and optionally publish future sample positions for Overlay trails.",{{"Point",T::Point},{"Motion",T::Motion},{"Seconds",T::Float,"seconds"}},{{"Point",T::Point}}});
     defs.push_back({K::RerouteMotion,"Reroute motion","Routing","Route an estimated motion sample.",{{"Motion",T::Motion}},{{"Motion",T::Motion}}});
     defs.push_back({K::GetMotion,"Get motion","Named values","Read the matching motion sample in this graph.",{},{{"Motion",T::Motion}},{},{{"name","Name","motion",128}}});
@@ -780,12 +781,14 @@ const std::vector<Definition>& definitions()
         {"kalman_additional_prediction_ms","Extra prediction (ms)",0,-80,150},
         {"kalman_reset_timeout_sec","Reset timeout (seconds)",0.5,0.05,3},
         {"prediction_futurePositions","Future positions",20,0,300,P::Integer},
-        {"draw_futurePositions","Draw future positions",0,0,1,P::Boolean}};
+        {"draw_futurePositions","Draw future positions",0,0,1,P::Boolean},
+        {"prediction_lead","Velocity prediction lead",0,0,100,P::Integer},
+        {"target_deadzone","Target center deadzone",0,0,20}};
     auto& estimate=defs[static_cast<size_t>(K::MotionEstimate)];
     for(const auto& spec:prediction.parameters)if(std::string(spec.key).rfind("kalman_",0)==0&&std::strcmp(spec.key,"kalman_compensate_detection_delay")&&std::strcmp(spec.key,"kalman_additional_prediction_ms"))estimate.parameters.push_back(spec);
-    defs[static_cast<size_t>(K::PredictionTime)].parameters={prediction.parameters[0],prediction.parameters[8],prediction.parameters[9]};
+    defs[static_cast<size_t>(K::PredictionTime)].parameters={prediction.parameters[0],prediction.parameters[8],prediction.parameters[9],prediction.parameters[13],prediction.parameters[14]};
     defs[static_cast<size_t>(K::PredictionTime)].parameters[1].label="Include delay";
-    defs[static_cast<size_t>(K::ProjectPoint)].parameters={{"seconds","Seconds",0,0,1.5},{"damping","Damping",0,0,3},{"ready","Ready",1,0,1,P::Boolean}};
+    defs[static_cast<size_t>(K::ProjectPoint)].parameters={{"seconds","Seconds",0,0,1.5},{"damping","Damping",0,0,3},{"ready","Ready",1,0,1,P::Boolean},{"prediction_lead","Velocity prediction lead",0,0,100,P::Integer},{"target_deadzone","Target center deadzone",0,0,20}};
     defs[static_cast<size_t>(K::FutureTrail)].parameters={{"seconds","Seconds",0,0,1.5},prediction.parameters[11],prediction.parameters[12]};
     defs[static_cast<size_t>(K::FutureTrail)].parameters[1].label="Trail frames";
     defs[static_cast<size_t>(K::FutureTrail)].parameters[2].label="Show trail";
@@ -809,7 +812,14 @@ const std::vector<Definition>& definitions()
     defs[static_cast<size_t>(K::ObjectTracker)].parameters=selection(false,2);
     defs[static_cast<size_t>(K::TrackDetections)].parameters={{"class_player","Body class",0,0,100000,P::Integer},{"class_head","Head class",1,0,100000,P::Integer},{"max_missed_frames","Missed frame limit",6,0,120,P::Integer},
         {"tracking_smoothing","Tracking smoothing",0,0,20},{"target_deadzone","Target center deadzone",0,0,20},
-        {"target_switch_delay_ms","Target switch delay (ms)",150,0,5000,P::Integer}};
+        {"target_switch_delay_ms","Target switch delay (ms)",150,0,5000,P::Integer},
+        {"confidence_threshold","Acquisition confidence",0.15,0,1},{"sticky_lock","Sticky lock",30,0,100,P::Integer}};
+    for(auto kind:{K::Object,K::ObjectTracker,K::ObjectNearest})
+    {
+        auto& parameters=defs[static_cast<size_t>(kind)].parameters;
+        parameters.push_back({"confidence_threshold","Acquisition confidence",0.15,0,1});
+        parameters.push_back({"sticky_lock","Sticky lock",30,0,100,P::Integer});
+    }
     for(const auto& entry:std::vector<std::pair<K,const char*>>{{K::Object,"Object (combined)"},{K::ObjectNearest,"Nearest Object (combined)"},{K::ObjectTracker,"Track Object (combined)"},
         {K::trackingPoint,"tracking point (combined)"},{K::ScopeCheck,"Scope check (combined)"},{K::Prediction,"Prediction (combined)"}})
     {defs[static_cast<size_t>(entry.first)].title=entry.second;defs[static_cast<size_t>(entry.first)].category="Combined nodes";}
@@ -828,10 +838,12 @@ const std::vector<Definition>& definitions()
     delta.parameters={{"fov_x","Horizontal FOV",90,1,179,P::Integer},{"fov_y","Vertical FOV",90,1,179,P::Integer},
         {"sens","Sensitivity",1,0,100000},{"yaw","Yaw",0.022,0,1000},{"pitch","Pitch",0.022,0,1000},
         {"fov_scaled","Scale sensitivity with FOV",0,0,1,P::Boolean},{"base_fov","Base FOV",90,0,179},
-        {"legacy_center","Legacy implicit center",0,0,1,P::Boolean},{"legacy_fps","Legacy implicit FPS scaling",0,0,1,P::Boolean}};
+        {"legacy_center","Legacy implicit center",0,0,1,P::Boolean},{"legacy_fps","Legacy implicit FPS scaling",0,0,1,P::Boolean},
+        {"xy_ratio","X/Y axis ratio",50,0,100,P::Integer}};
     delta.textParameters={{"profile_name","Profile name","UNIFIED",128}};
     auto& calibration=defs[static_cast<size_t>(K::MouseCalibration)];
     calibration.parameters.assign(delta.parameters.begin(),delta.parameters.begin()+7);
+    calibration.parameters.push_back(delta.parameters.back());
     calibration.textParameters=delta.textParameters;
     defs[static_cast<size_t>(K::MouseProfile)].parameters=calibration.parameters;
     defs[static_cast<size_t>(K::MouseProfile)].textParameters=calibration.textParameters;
@@ -996,6 +1008,7 @@ CalibrationData mouseCalibration(const Node& node,Point size)
     const double scale=parameter(node,"fov_scaled")!=0&&base>1?x/base:1;
     result.degreesPerPixel={x/std::max(1.0,size.x),y/std::max(1.0,size.y)};
     result.countsPerDegree={sensitivity*yaw*scale,sensitivity*pitch*scale};
+    result.verticalSensitivityRatio=0.2+1.6*std::clamp(parameter(node,"xy_ratio"),0.0,100.0)/100.0;
     result.pixelsPerCount=mousePixelCalibration(node,size);result.trackingEnabled=sensitivity!=0&&yaw!=0&&pitch!=0&&x>0&&y>0;
     result.profileName=textParameter(node,"profile_name");return result;
 }
@@ -1003,7 +1016,8 @@ Movement pixelsToCounts(Point delta,const CalibrationData& calibration)
 {
     Movement result;if(!calibration.trackingEnabled)return result;
     const double x=delta.x*calibration.degreesPerPixel.x/calibration.countsPerDegree.x;
-    const double y=delta.y*calibration.degreesPerPixel.y/calibration.countsPerDegree.y;
+    const double y=delta.y*calibration.degreesPerPixel.y/calibration.countsPerDegree.y*
+        calibration.verticalSensitivityRatio;
     result.preciseCounts={x,y};result.hasPreciseCounts=true;result.pixelScaleX=calibration.pixelsPerCount.x;result.pixelScaleY=calibration.pixelsPerCount.y;
     if(!std::isfinite(x)||!std::isfinite(y))return result;
     const int dx=static_cast<int>(std::clamp(x,-32767.0,32767.0)),dy=static_cast<int>(std::clamp(y,-32767.0,32767.0));
@@ -2716,9 +2730,28 @@ Actions Service::evaluateDomain(const Context& context,bool vision,bool configur
             case K::MotionDamping:out=number(inputs[0].motion.damping);break;
             case K::MotionReady:out=boolean(inputs[0].motion.ready);break;
             case K::PredictionTime:
-                out=number(std::clamp(inputs[0].number+(parameter(settings,"kalman_compensate_detection_delay")!=0?std::clamp(context.observationDelaySeconds,0.0,0.35):0)+parameter(settings,"kalman_additional_prediction_ms")*0.001,0.0,1.5));break;
+            {
+                const double lead=parameter(settings,"prediction_lead");
+                const double delay=parameter(settings,"kalman_compensate_detection_delay")!=0?
+                    std::clamp(context.observationDelaySeconds,0.0,0.35):0.0;
+                const double extra=parameter(settings,"kalman_additional_prediction_ms")*0.001;
+                const double lookahead=lead>0?lead*0.0015:inputs[0].number;
+                out=number(std::clamp(lookahead+delay+extra,0.0,1.5));
+                break;
+            }
             case K::ProjectPoint:
-                out=point(projectPoint(inputs[0].point,inputs[1].point,inputs[2].number,inputs[3].number,inputs[4].boolean));break;
+            {
+                double seconds=inputs[2].number;
+                if(parameter(settings,"prediction_lead")>0)
+                {
+                    const double distance=std::hypot(inputs[0].point.x-context.center.x,inputs[0].point.y-context.center.y);
+                    const double deadzone=std::clamp(parameter(settings,"target_deadzone"),0.0,20.0);
+                    const double fade=std::max(4.0,deadzone*0.5);
+                    const double amount=std::clamp((distance-deadzone)/fade,0.0,1.0);
+                    seconds*=amount*amount*(3.0-2.0*amount);
+                }
+                out=point(projectPoint(inputs[0].point,inputs[1].point,seconds,inputs[3].number,inputs[4].boolean));break;
+            }
             case K::FutureTrail:
                 out=point(inputs[0].point);actions.trackingPoint=inputs[0].point;
                 if(valid&&parameter(settings,"draw_futurePositions")!=0&&context.futureTrail)context.futureTrail(inputs[1].motion,inputs[2].number,settings);

@@ -35,6 +35,9 @@ std::atomic<bool> zooming{ false };
 std::atomic<bool> input_method_changed{ false };
 std::atomic<bool> detection_resolution_changed{ false };
 std::atomic<int> captureFps{ 60 };
+std::atomic<double> g_inferenceFps{ 0.0 };
+std::atomic<double> g_endToEndLatencyMs{ 0.0 };
+std::atomic<int> g_trackingTelemetryState{ 0 };
 std::mutex g_trackerDebugMutex;
 std::vector<TrackDebugInfo> g_trackerDebugTracks;
 int g_trackerLockedId = -1;
@@ -286,6 +289,50 @@ void splitMouseConversionMatchesCombined()
         for(std::size_t i=0;i<split.steps.size();++i)require(split.steps[i].dx==original.steps[i].dx&&split.steps[i].dy==original.steps[i].dy,"Split conversion rounded counts before applying speed");
     }
     captureFps=60;
+}
+void xyRatioScalesOnlyVerticalMovement()
+{
+    resetFixture();
+    auto mouse=makeMouse(nullptr);
+    mouse->setCaptureResolution(320);
+    auto node=NodeGraph::defaultNode(NodeGraph::NodeKind::MouseDelta,1);
+    node.parameters["fov_x"]=node.parameters["fov_y"]=90;
+    node.parameters["sens"]=node.parameters["yaw"]=node.parameters["pitch"]=1;
+    const auto balanced=mouse->graphMouseDelta(160,240,1,{160,160},node);
+    node.parameters["xy_ratio"]=0;
+    const auto lower=mouse->graphMouseDelta(160,240,1,{160,160},node);
+    node.parameters["xy_ratio"]=100;
+    const auto upper=mouse->graphMouseDelta(160,240,1,{160,160},node);
+    require(balanced.hasPreciseCounts&&lower.hasPreciseCounts&&upper.hasPreciseCounts,
+        "Mouse conversion did not preserve precise count values");
+    require(std::abs(lower.preciseCounts.y-balanced.preciseCounts.y*0.2)<1e-9&&
+        std::abs(upper.preciseCounts.y-balanced.preciseCounts.y*1.8)<1e-9&&
+        balanced.preciseCounts.x==lower.preciseCounts.x&&balanced.preciseCounts.x==upper.preciseCounts.x,
+        "X/Y ratio did not scale vertical movement around the balanced midpoint");
+}
+void configProfilesPersistIndependently()
+{
+    const auto directory=std::filesystem::temp_directory_path()/
+        ("vp_profiles_"+std::to_string(Clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    struct Cleanup
+    {
+        std::filesystem::path path;
+        ~Cleanup(){std::error_code error;std::filesystem::remove_all(path,error);}
+    } cleanup{directory};
+    const auto configPath=directory/"config.ini";
+    {std::ofstream file(configPath);file<<"xy_ratio = 50\n";}
+    Config profiles{};
+    require(profiles.loadConfig(configPath.string()),"Could not load profile test config");
+    profiles.xy_ratio=12;profiles.prediction_lead=25;profiles.sticky_lock=40;
+    require(profiles.saveProfile(1),"Could not save the first tuning profile");
+    profiles.xy_ratio=88;profiles.prediction_lead=75;profiles.sticky_lock=90;
+    require(profiles.saveProfile(2),"Could not save the second tuning profile");
+    require(profiles.loadProfile(1)&&profiles.xy_ratio==12&&profiles.prediction_lead==25&&profiles.sticky_lock==40,
+        "Loading profile 1 did not restore its independent tuning values");
+    require(profiles.loadProfile(2)&&profiles.xy_ratio==88&&profiles.prediction_lead==75&&profiles.sticky_lock==90,
+        "Loading profile 2 did not restore its independent tuning values");
+    require(!profiles.saveProfile(0)&&!profiles.loadProfile(4),"An invalid profile index was accepted");
 }
 void captureGeometryUsesOnlyNodeTuning()
 {
@@ -861,11 +908,23 @@ void predictionNodesKeepIndependentState()
     interleaved->graphPredict(1, 100, 160, time,prediction,0.1,false);
     interleaved->graphPredict(2, 700, 160, time,prediction,0.1,false);
     isolated->graphPredict(1, 100, 160, time,prediction,0.1,false);
+    isolated->graphPredict(3, 100, 160, time,prediction,0.0,false);
     const auto actual = interleaved->graphPredict(1, 115, 160, time + 16ms,prediction,0.1,false);
     const auto expected = isolated->graphPredict(1, 115, 160, time + 16ms,prediction,0.1,false);
+    const auto unprojected = isolated->graphPredict(3, 115, 160, time + 16ms,prediction,0.0,false);
     require(std::abs(actual.first - expected.first) < 0.000001 &&
         std::abs(actual.second - expected.second) < 0.000001,
         "Prediction node filters must not consume another node's observations");
+    tracking::trackingKalman2D reference;
+    tracking::trackingKalmanSettings settings;
+    settings.warmup_frames=0;
+    reference.setSettings(settings);
+    reference.update(100,160,0.016,0.0);
+    const auto projection=reference.update(115,160,0.016,0.1);
+    require(projection.predicted_x>projection.estimate_x &&
+        std::abs(actual.first-projection.predicted_x)<0.000001 &&
+        std::abs(unprojected.first-projection.estimate_x)<0.000001,
+        "Configured lookahead must project motion when the optional prediction lead is zero");
 }
 
 void nodeProfilesIgnoreGlobalTuning()
@@ -995,6 +1054,7 @@ void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
     for(const auto& entry:std::vector<std::pair<int,K>>{{1,K::Detections},{2,K::ObjectTracker},
         {3,K::Boolean},{4,K::ObjectObserved},{5,K::AutoTriggerOutput}})
         graph.nodes.push_back(NodeGraph::defaultNode(entry.second,entry.first));
+    graph.nodes[2].value=1;
     graph.nodes[1].parameters["tracking_smoothing"]=3.0;
     graph.nodes[1].parameters["target_deadzone"]=20.0;
     graph.links={{1,0,2,0},{3,0,2,1},{2,0,4,0},{4,0,5,0},{2,0,5,1}};
@@ -1004,11 +1064,20 @@ void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
     auto readPoint=[&](int boxX) {
         require(detectionBuffer.setForGeneration(detectionBuffer.currentGeneration(),
             {cv::Rect(boxX,140,20,40)},{0},{0.9f},Clock::now()),"Tracking test detection must publish");
-        for(int attempt=0;attempt<40;++attempt)
+        int version;
+        {std::lock_guard<std::mutex> lock(detectionBuffer.mutex);version=detectionBuffer.version;}
+        const auto deadline=Clock::now()+2s;
+        while(Clock::now()<deadline)
         {
-            for(const auto& sample:NodeGraph::service().telemetry().graphs[1])
-                if(sample.nodeId==2&&sample.value.valid&&sample.value.Object.valid&&sample.value.Object.fresh)
-                    return sample.value.Object.point;
+            const auto telemetry=NodeGraph::service().telemetry();
+            bool received=false;
+            for(const auto& sample:telemetry.graphs[1])
+                if(sample.nodeId==1&&sample.value.valid&&sample.value.detections&&
+                    sample.value.detections->version==version)received=true;
+            if(received)
+                for(const auto& sample:telemetry.graphs[1])
+                    if(sample.nodeId==2&&sample.value.valid&&sample.value.Object.valid&&sample.value.Object.observed)
+                        return sample.value.Object.point;
             std::this_thread::sleep_for(5ms);
         }
         throw std::runtime_error("Tracking test selection did not update");
@@ -1085,6 +1154,29 @@ void trackerSwitchDelayUsesElapsedTime()
     tracker.update({}, {},320,320,false,true,settings,{},start+251ms);
     require(tracker.getLockedTrackId()==-1,"Reset loss timer did not expire after the full delay");
 }
+void trackerConfidenceHysteresisRetainsOnlyTheLockedTrack()
+{
+    ObjectSelectionSettings settings;
+    settings.filterClasses=false;settings.preferHead=false;settings.mergeHeadBody=false;settings.applyOffsets=false;
+    settings.confidenceThreshold=0.6;settings.stickyLock=100;
+    MultiObjectTracker tracker;
+    const auto now=Clock::now();
+    const std::vector<cv::Rect> initial{cv::Rect(20,140,20,40)};
+    const std::vector<int> classes{0};
+    tracker.update(initial,classes,320,320,false,true,settings,{0.8f},now);
+    const int locked=tracker.getLockedTrackId();
+    require(locked>0,"High-confidence target was not acquired");
+    const std::vector<cv::Rect> candidates{cv::Rect(20,140,20,40),cv::Rect(180,140,20,40)};
+    tracker.update(candidates,{0,0},320,320,false,true,settings,{0.4f,0.4f},now+16ms);
+    LockedObjectInfo info;
+    require(tracker.getLockedObject(info)&&info.trackId==locked&&info.observedThisFrame&&
+        tracker.getDebugTracks().size()==1,
+        "Sticky retention did not preserve the low-confidence lock while rejecting a new target");
+    settings.stickyLock=0;
+    tracker.update(candidates,{0,0},320,320,false,true,settings,{0.4f,0.4f},now+32ms);
+    require(tracker.getLockedObject(info)&&info.trackId==locked&&!info.observedThisFrame,
+        "Zero sticky lock incorrectly retained a below-threshold observation");
+}
 void physicalKeyNodesRejectInjectedMouseButtons()
 {
     struct Physical final:IMouseInput
@@ -1107,6 +1199,7 @@ int main()
 {
     const std::pair<const char*, std::function<void()>> tests[] = {
         { "tracker switch delay uses elapsed time", trackerSwitchDelayUsesElapsedTime },
+        { "tracker confidence hysteresis", trackerConfidenceHysteresisRetainsOnlyTheLockedTrack },
         { "tracking smoothing and deadzone", trackingSmoothingAndDeadzoneApplyToSelectedPoints },
         { "application reload preserves graph settings", applicationReloadPreservesGraphSettings },
         { "physical key nodes reject synthetic feedback", physicalKeyNodesRejectInjectedMouseButtons },
@@ -1115,6 +1208,8 @@ int main()
         { "device switch releases button", deviceSwitchReleasesOldButton },
         { "capture geometry uses node tuning", captureGeometryUsesOnlyNodeTuning },
         { "split mouse conversion preserves precision", splitMouseConversionMatchesCombined },
+        { "X/Y ratio scales vertical movement", xyRatioScalesOnlyVerticalMovement },
+        { "configuration profiles persist independently", configProfilesPersistIndependently },
         { "motion feedback uses graph calibration", motionFeedbackUsesOnlyGraphCalibration },
         { "auto-Trigger hold and disable", autoTriggerHoldsThenReleasesWhenDisabled },
         { "loop exit releases button", loopExitReleasesButton },

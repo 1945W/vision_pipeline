@@ -19,3 +19,5 @@ extern std::atomic<bool> editorInputCaptured;
 extern std::atomic<bool> Triggering;
 extern std::atomic<bool> zooming;
 extern std::atomic<bool> input_method_changed;
+extern std::atomic<int> activeConfigProfile;
+extern std::atomic<bool> overlayWantTextInput;

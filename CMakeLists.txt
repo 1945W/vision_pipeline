@@ -678,6 +678,7 @@ if(BUILD_TESTING)
     add_executable(node_editor_input_tests
         "${CMAKE_SOURCE_DIR}/tests/node_editor_input_tests.cpp"
         "${SRC_DIR}/config/config.cpp"
+        "${SRC_DIR}/overlay/config_dirty.cpp"
         "${SRC_DIR}/overlay/node_preview.cpp"
         "${SRC_DIR}/nodes/node_graph.cpp"
         "${SRC_DIR}/nodes/node_config_bridge.cpp"

@@ -1857,6 +1857,7 @@ static HRESULT RenderOverlayFrame(bool allowAutoResize, bool allowConfigSave)
     const bool uiOwnsInput=ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow)||
         ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)||ImGui::IsAnyItemActive()||
         input.WantCaptureMouse||input.WantCaptureKeyboard||input.WantTextInput;
+    overlayWantTextInput.store(input.WantTextInput);
     editorInputCaptured.store(g_overlayVisible&&OverlayOwnsForegroundInput()&&uiOwnsInput);
     ImGui::Render();
 

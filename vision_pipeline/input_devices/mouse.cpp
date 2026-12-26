@@ -394,11 +394,23 @@ std::pair<double, double> MouseThread::graphPredict(int nodeKey, double pointX, 
 {
     const auto invalid = std::make_pair(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN());
     if (!std::isfinite(pointX) || !std::isfinite(pointY) || !std::isfinite(lookahead)) return invalid;
-    const auto motion=graphEstimateMotion(nodeKey,{pointX,pointY},observationTime,node,reset);
     if(observationTime.time_since_epoch().count()==0)observationTime=std::chrono::steady_clock::now();
-    const double delay=std::clamp(std::chrono::duration<double>(std::chrono::steady_clock::now()-observationTime).count(),0.0,0.35);
-    if(NodeGraph::parameter(node,"kalman_compensate_detection_delay")!=0)lookahead+=delay;
-    lookahead=std::clamp(lookahead+NodeGraph::parameter(node,"kalman_additional_prediction_ms")*0.001,0.0,1.5);
+    const auto motion=graphEstimateMotion(nodeKey,{pointX,pointY},observationTime,node,reset);
+    const double predictionLead=NodeGraph::parameter(node,"prediction_lead");
+    if(predictionLead>0.0)
+    {
+        lookahead=std::clamp(predictionLead,0.0,100.0)*0.0015;
+        const double distance=std::hypot(pointX-screen_width*0.5,pointY-screen_height*0.5);
+        const double deadzone=std::clamp(NodeGraph::parameter(node,"target_deadzone"),0.0,20.0);
+        const double fade=std::max(4.0,deadzone*0.5);
+        const double amount=std::clamp((distance-deadzone)/fade,0.0,1.0);
+        lookahead*=amount*amount*(3.0-2.0*amount);
+    }
+    if(NodeGraph::parameter(node,"kalman_compensate_detection_delay")!=0)
+        lookahead+=std::clamp(std::chrono::duration<double>(
+            std::chrono::steady_clock::now()-observationTime).count(),0.0,0.35);
+    lookahead+=NodeGraph::parameter(node,"kalman_additional_prediction_ms")*0.001;
+    lookahead=std::clamp(lookahead,0.0,1.5);
     const auto state=graphPredictionStates.find(nodeKey);if(state!=graphPredictionStates.end())state->second.lookaheadSec=lookahead;
     const auto result=NodeGraph::projectPoint(motion.position,motion.velocity,lookahead,motion.damping,motion.ready);
     return {result.x,result.y};
@@ -513,7 +525,8 @@ NodeGraph::Movement MouseThread::graphMouseDelta(double pointX,double pointY,dou
     if(!std::isfinite(pointX)||!std::isfinite(pointY)||!std::isfinite(speed)||
         !std::isfinite(center.x)||!std::isfinite(center.y)||sens==0||yaw==0||pitch==0||fovX<=0||fovY<=0)return movement;
     double dx=(pointX-center.x)*(fovX/std::max(1.0,screen_width))/(sens*yaw*scale)*speed;
-    double dy=(pointY-center.y)*(fovY/std::max(1.0,screen_height))/(sens*pitch*scale)*speed;
+    const double verticalRatio=0.2+1.6*std::clamp(NodeGraph::parameter(node,"xy_ratio"),0.0,100.0)/100.0;
+    double dy=(pointY-center.y)*(fovY/std::max(1.0,screen_height))/(sens*pitch*scale)*speed*verticalRatio;
     if(NodeGraph::parameter(node,"legacy_fps")!=0 && captureFps.load()>30)
     {const double correction=30.0/captureFps.load();dx*=correction;dy*=correction;}
     if(!std::isfinite(dx)||!std::isfinite(dy))return movement;

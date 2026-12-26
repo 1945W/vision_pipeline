@@ -32,7 +32,7 @@ void testStarterLayoutsAreExactAndPortable()
 {
     using namespace NodeGraph;
     // Reference geometry for the four default workflows.
-    const std::uint64_t expected[]={0xa0b78937394d1e8full,0x3cdca1b0492c0d42ull,0x2e84bd03593c5201ull,0x6e297ff21a2a3ec1ull};
+    const std::uint64_t expected[]={0x5b0d0b77042f0a7full,0x633a980abfe6c7d2ull,0x2e84bd03593c5201ull,0x6e297ff21a2a3ec1ull};
     const std::size_t counts[]={40,27,13,28};auto workspace=defaults();std::string document,error;Workspace restored;
     require(validate(workspace,error),error.c_str());require(serialize(workspace,document,error)&&deserialize(document,restored,error),error.c_str());
     for(std::size_t index=0;index<GraphCount;++index)
