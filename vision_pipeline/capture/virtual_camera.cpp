@@ -603,7 +603,7 @@ void VirtualCameraCapture::ReadFrames()
         {
             std::lock_guard<std::mutex> lock(latestFrameMutex_);
             latestRawFrame_ = std::move(frame);
-            ++frameSeq_;
+            frameSeq_.fetch_add(1, std::memory_order_release);
         }
         latestFrameCv_.notify_one();
         const uint64_t count = readerFrameCount_.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -629,11 +629,13 @@ cv::Mat VirtualCameraCapture::GetNextFrameCpu()
         std::unique_lock<std::mutex> lock(latestFrameMutex_);
         latestFrameCv_.wait_for(lock, std::chrono::milliseconds(8), [&]
         {
-            return frameSeq_ > consumedFrameSeq_ || stopReader_.load(std::memory_order_relaxed);
+            return frameSeq_.load(std::memory_order_acquire) > consumedFrameSeq_ ||
+                stopReader_.load(std::memory_order_relaxed);
         });
-        if (frameSeq_ <= consumedFrameSeq_ || latestRawFrame_.empty())
+        const uint64_t frameSequence = frameSeq_.load(std::memory_order_acquire);
+        if (frameSequence <= consumedFrameSeq_ || latestRawFrame_.empty())
             return cv::Mat();
-        consumedFrameSeq_ = frameSeq_;
+        consumedFrameSeq_ = frameSequence;
         frame = latestRawFrame_;
     }
     const auto conversionStart = std::chrono::steady_clock::now();
@@ -697,9 +699,6 @@ cv::Mat VirtualCameraCapture::GetNextFrameCpu()
             return cv::Mat();
         }
     }
-
-    if (output.cols != roiWidth_ || output.rows != roiHeight_)
-        cv::resize(output, output, cv::Size(roiWidth_, roiHeight_), 0, 0, cv::INTER_LINEAR);
 
     if (verbose_)
     {

@@ -10,6 +10,7 @@
 #include <limits>
 #include <algorithm>
 #include <cmath>
+#include <opencv2/dnn.hpp>
 #include <dxgi.h>
 #include <utility>
 #include <filesystem>
@@ -247,14 +248,18 @@ bool DirectMLDetector::isReady() const
 
 Ort::SessionOptions DirectMLDetector::createSessionOptions(
     bool useDirectML,
-    GraphOptimizationLevel graphOptimizationLevel)
+    GraphOptimizationLevel graphOptimizationLevel,
+    bool enableMemPattern)
 {
     Ort::SessionOptions options;
     options.SetLogId("DML_Detector");
     options.SetLogSeverityLevel(static_cast<int>(getDmlOrtLogLevel()));
     options.SetGraphOptimizationLevel(graphOptimizationLevel);
     options.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
-    options.DisableMemPattern();
+    if (enableMemPattern)
+        options.EnableMemPattern();
+    else
+        options.DisableMemPattern();
     options.SetIntraOpNumThreads(1);
     options.SetInterOpNumThreads(1);
 
@@ -275,7 +280,7 @@ bool DirectMLDetector::tryInitializeModel(
 {
     try
     {
-        Ort::SessionOptions options = createSessionOptions(useDirectML, graphOptimizationLevel);
+        Ort::SessionOptions options = createSessionOptions(useDirectML, graphOptimizationLevel, false);
         std::wstring model_path_wide=vision_pipeline::utf8Path(model_path).wstring();
         Ort::Session newSession(env, model_path_wide.c_str(), options);
 
@@ -318,6 +323,13 @@ bool DirectMLDetector::tryInitializeModel(
 
         bool isStatic = true;
         for (auto d : newInputShape) if (d <= 0) isStatic = false;
+
+        // DirectML requires memory pattern optimizations to remain disabled.
+        if (isStatic && !useDirectML)
+        {
+            options = createSessionOptions(useDirectML, graphOptimizationLevel, true);
+            newSession = Ort::Session(env, model_path_wide.c_str(), options);
+        }
 
         session = std::move(newSession);
         input_name = std::move(newInputName);
@@ -502,25 +514,17 @@ void DirectMLDetector::preprocessFrameToTensor(const cv::Mat& frame, float* dst,
         return;
     }
 
-    cv::Mat resizedBgr;
-    if (bgrFrame.cols != Object_w || bgrFrame.rows != Object_h)
-    {
-        cv::resize(bgrFrame, preprocessResizeBuffer, cv::Size(Object_w, Object_h), 0, 0, cv::INTER_LINEAR);
-        resizedBgr = preprocessResizeBuffer;
-    }
-    else
-    {
-        resizedBgr = bgrFrame;
-    }
-
-    resizedBgr.convertTo(preprocessFloatBuffer, CV_32FC3, 1.0f / 255.0f);
-
-    cv::Mat bgrToRgbPlanes[3] = {
-        rgbPlanes[2],
-        rgbPlanes[1],
-        rgbPlanes[0]
-    };
-    cv::split(preprocessFloatBuffer, bgrToRgbPlanes);
+    const int blobDimensions[] = { 1, 3, Object_h, Object_w };
+    cv::Mat outputBlob(4, blobDimensions, CV_32F, dst);
+    cv::dnn::blobFromImage(
+        bgrFrame,
+        outputBlob,
+        1.0 / 255.0,
+        cv::Size(Object_w, Object_h),
+        cv::Scalar(),
+        true,
+        false,
+        CV_32F);
 }
 
 std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vector<cv::Mat>& frames, const NodeGraph::Node& settings)
