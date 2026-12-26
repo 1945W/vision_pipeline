@@ -356,6 +356,9 @@ bool TryOpenCandidate(
     if (!cap.isOpened())
         return false;
 
+    cap.set(cv::CAP_PROP_BUFFERSIZE, 1);
+    cap.set(cv::CAP_PROP_READ_TIMEOUT_MSEC, 500);
+
     if (verbose)
     {
         std::cout << "[VirtualCamera] Opened '" << candidate.displayName
@@ -462,36 +465,37 @@ VirtualCameraCapture::VirtualCameraCapture(
     {
         const int requestedWidth = even(w);
         const int requestedHeight = even(h);
-        cap_->set(cv::CAP_PROP_FRAME_WIDTH, requestedWidth);
-        cap_->set(cv::CAP_PROP_FRAME_HEIGHT, requestedHeight);
-        const int actualWidth = static_cast<int>(cap_->get(cv::CAP_PROP_FRAME_WIDTH));
-        const int actualHeight = static_cast<int>(cap_->get(cv::CAP_PROP_FRAME_HEIGHT));
-        w = actualWidth > 0 ? actualWidth : requestedWidth;
-        h = actualHeight > 0 ? actualHeight : requestedHeight;
+        w = requestedWidth;
+        h = requestedHeight;
     }
-
-    if (captureFps_ > 0)
-        cap_->set(cv::CAP_PROP_FPS, captureFps_);
 
     const auto negotiateFormat = [&]()
     {
         const int preferredFormats[] = {
+            Fourcc('M', 'J', 'P', 'G'),
             Fourcc('N', 'V', '1', '2'),
-            Fourcc('Y', 'U', 'Y', '2'),
-            Fourcc('M', 'J', 'P', 'G')
+            Fourcc('Y', 'U', 'Y', '2')
         };
+        negotiatedFourcc_.clear();
         for (const int format : preferredFormats)
         {
-            if (!cap_->set(cv::CAP_PROP_FOURCC, format))
-                continue;
+            cap_->set(cv::CAP_PROP_FOURCC, format);
+            cap_->set(cv::CAP_PROP_FRAME_WIDTH, even(w));
+            cap_->set(cv::CAP_PROP_FRAME_HEIGHT, even(h));
+            if (captureFps_ > 0)
+                cap_->set(cv::CAP_PROP_FPS, captureFps_);
+
             const int actual = static_cast<int>(cap_->get(cv::CAP_PROP_FOURCC));
-            if (actual == format)
+            const double actualFps = cap_->get(cv::CAP_PROP_FPS);
+            if (actual == format && (captureFps_ < 100 || actualFps >= 90.0))
+            {
+                negotiatedFourcc_ = FourccToString(actual);
                 break;
+            }
         }
-        negotiatedFourcc_ = FourccToString(static_cast<int>(cap_->get(cv::CAP_PROP_FOURCC)));
+        if (negotiatedFourcc_.empty())
+            negotiatedFourcc_ = FourccToString(static_cast<int>(cap_->get(cv::CAP_PROP_FOURCC)));
         cap_->set(cv::CAP_PROP_CONVERT_RGB, negotiatedFourcc_ == "NV12" ? 0 : 1);
-        if (captureFps_ > 0)
-            cap_->set(cv::CAP_PROP_FPS, captureFps_);
     };
     const auto updateActualDimensions = [&]()
     {
@@ -522,9 +526,6 @@ VirtualCameraCapture::VirtualCameraCapture(
         negotiateFormat();
         updateActualDimensions();
     }
-
-    cap_->set(cv::CAP_PROP_BUFFERSIZE, 1);
-    cap_->set(cv::CAP_PROP_READ_TIMEOUT_MSEC, 500);
 
     captureWidth = std::max(2, w);
     captureHeight = std::max(2, h);
@@ -583,26 +584,20 @@ void VirtualCameraCapture::ReadFrames()
         {
             if (verbose_)
                 std::cerr << "[VirtualCamera] Reader failed: " << e.what() << std::endl;
-            if (selectedBackend_ == cv::CAP_MSMF)
+            if (!fallbackAttempted &&
+                std::chrono::steady_clock::now() - readerStartedAt >= std::chrono::seconds(2) &&
+                readerFrameCount_.load(std::memory_order_relaxed) == 0)
             {
-                if (!fallbackAttempted &&
-                    std::chrono::steady_clock::now() - readerStartedAt >= std::chrono::seconds(2))
-                {
-                    fallbackAttempted = true;
-                    if (TryFallbackToDirectShow())
-                        continue;
-                }
-                if (!fallbackAttempted)
-                {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                fallbackAttempted = true;
+                if (TryFallbackToDirectShow())
                     continue;
-                }
             }
             break;
         }
         if (!readSucceeded)
         {
-            if (!fallbackAttempted && selectedBackend_ == cv::CAP_MSMF &&
+            if (!fallbackAttempted &&
+                readerFrameCount_.load(std::memory_order_relaxed) == 0 &&
                 std::chrono::steady_clock::now() - readerStartedAt >= std::chrono::seconds(2))
             {
                 fallbackAttempted = true;
@@ -649,18 +644,15 @@ bool VirtualCameraCapture::TryFallbackToDirectShow()
             continue;
         selectedBackend_ = candidate.backend;
         selectedCameraName_ = candidate.displayName;
+        cap_->set(cv::CAP_PROP_FOURCC, Fourcc('M', 'J', 'P', 'G'));
         cap_->set(cv::CAP_PROP_FRAME_WIDTH, even(captureWidth));
         cap_->set(cv::CAP_PROP_FRAME_HEIGHT, even(captureHeight));
         if (captureFps_ > 0)
             cap_->set(cv::CAP_PROP_FPS, captureFps_);
-        const int nv12 = Fourcc('N', 'V', '1', '2');
-        cap_->set(cv::CAP_PROP_FOURCC, nv12);
         negotiatedFourcc_ = FourccToString(static_cast<int>(cap_->get(cv::CAP_PROP_FOURCC)));
         cap_->set(cv::CAP_PROP_CONVERT_RGB, negotiatedFourcc_ == "NV12" ? 0 : 1);
-        cap_->set(cv::CAP_PROP_BUFFERSIZE, 1);
-        cap_->set(cv::CAP_PROP_READ_TIMEOUT_MSEC, 500);
         if (verbose_)
-            std::cout << "[VirtualCamera] MSMF reader stalled; switched to DSHOW NV12" << std::endl;
+            std::cout << "[VirtualCamera] Reader stalled; switched to DSHOW MJPG" << std::endl;
         return true;
     }
     if (verbose_)
