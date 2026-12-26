@@ -1054,7 +1054,8 @@ void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
             {cv::Rect(boxX,140,20,40)},{0},{0.9f},Clock::now()),"Tracking test detection must publish");
         for(int attempt=0;attempt<40;++attempt)
         {
-            for(const auto& sample:NodeGraph::service().telemetry().graphs[1])
+            const auto telemetry=NodeGraph::service().telemetry();
+            for(const auto& sample:telemetry.graphs[1])
                 if(sample.nodeId==2&&sample.value.valid&&sample.value.Object.valid&&
                     std::abs(sample.value.Object.point.x-expected.x)<tolerance&&
                     std::abs(sample.value.Object.point.y-expected.y)<tolerance)
