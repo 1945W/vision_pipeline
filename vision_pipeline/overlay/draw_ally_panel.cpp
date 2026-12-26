@@ -365,6 +365,8 @@ void draw_ally_panel()
 
     if (ImGui::Checkbox("Automatic tracking", &config.auto_tracking))
         configChanged = graphChanged = true;
+    ImGui::Separator();
+    ImGui::TextUnformatted("Sensitivity");
     ImGui::TextUnformatted("Horizontal FOV");
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::SliderInt("##fovX", &config.fovX, 1, 179))
@@ -385,6 +387,21 @@ void draw_ally_panel()
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::SliderFloat("##prediction", &config.predictionInterval, 0.0f, 1.5f, "%.3f"))
         configChanged = graphChanged = true;
+    ImGui::TextUnformatted("Tracking Smoothing");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::SliderFloat("##trackingSmoothing", &config.tracking_smoothing, 0.0f, 20.0f, "%.2f"))
+        configChanged = graphChanged = true;
+    ImGui::TextUnformatted("Target Center Deadzone (px)");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::SliderFloat("##targetDeadzone", &config.target_deadzone, 0.0f, 20.0f, "%.1f"))
+        configChanged = graphChanged = true;
+    ImGui::TextUnformatted("Target Switch Delay (ms)");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::InputInt("##targetSwitchDelay", &config.target_switch_delay_ms, 1, 10))
+    {
+        config.target_switch_delay_ms = std::clamp(config.target_switch_delay_ms, 0, 5000);
+        configChanged = graphChanged = true;
+    }
     ImGui::TextUnformatted("Body offset");
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::SliderFloat("##bodyOffset", &config.body_y_offset, 0.0f, 1.0f, "%.2f"))

@@ -5230,9 +5230,15 @@ bool NodeEditor_ApplyAllyPanelSettings(const Config& settings,int bodyClass,
             if(node.kind==NodeGraph::NodeKind::Object||
                 node.kind==NodeGraph::NodeKind::ObjectTracker||
                 node.kind==NodeGraph::NodeKind::ObjectNearest||
-                node.kind==NodeGraph::NodeKind::TrackDetections)
-                changed|=setQuickParameter(node,"class_player",
-                    ObjectMode==2?headClass:bodyClass);
+                node.kind==NodeGraph::NodeKind::TrackDetections||
+                node.kind==NodeGraph::NodeKind::ChooseObject)
+            {
+                if(node.kind!=NodeGraph::NodeKind::ChooseObject)
+                    changed|=setQuickParameter(node,"class_player",ObjectMode==2?headClass:bodyClass);
+                changed|=setQuickParameter(node,"tracking_smoothing",settings.tracking_smoothing);
+                changed|=setQuickParameter(node,"target_deadzone",settings.target_deadzone);
+                changed|=setQuickParameter(node,"target_switch_delay_ms",settings.target_switch_delay_ms);
+            }
             if(node.kind==NodeGraph::NodeKind::Object||
                 node.kind==NodeGraph::NodeKind::ObjectTracker||
                 node.kind==NodeGraph::NodeKind::ObjectNearest||

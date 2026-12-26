@@ -64,6 +64,9 @@ struct SelectionState
     std::int64_t version = -1;
     bool observed = false;
     bool moveEligible = false;
+    bool smoothingInitialized = false;
+    int smoothingTrackId = -1;
+    NodeGraph::Point smoothedPoint;
     double confidence = 0.0;
     double velocityX = 0.0, velocityY = 0.0;
     int missedFrames = 0;
@@ -240,6 +243,9 @@ void mouseThreadFunction(MouseThread& mouseThread)
             settings.preferHead=NodeGraph::parameter(node,"prefer_head")!=0;
             settings.mergeHeadBody=NodeGraph::parameter(node,"merge_head_body")!=0;
             settings.maxMissedFrames=static_cast<int>(NodeGraph::parameter(node,"max_missed_frames"));
+            settings.trackingSmoothing=std::clamp(NodeGraph::parameter(node,"tracking_smoothing"),0.0,20.0);
+            settings.targetDeadzone=std::clamp(NodeGraph::parameter(node,"target_deadzone"),0.0,20.0);
+            settings.targetSwitchDelayMs=static_cast<int>(std::clamp(NodeGraph::parameter(node,"target_switch_delay_ms"),0.0,5000.0));
             const bool disablePrimaryTarget=NodeGraph::parameter(node,"disable_PrimaryTarget")!=0;
             const auto now=std::chrono::steady_clock::now();
             if(state.version!=stream->version)
@@ -292,6 +298,34 @@ void mouseThreadFunction(MouseThread& mouseThread)
                         }
                     }
                 }
+                if(state.Object)
+                {
+                    const NodeGraph::Point target{state.Object->pivotX,state.Object->pivotY};
+                    const NodeGraph::Point center{stream->width*0.5,stream->height*0.5};
+                    if(settings.targetDeadzone>0.0&&
+                        std::hypot(target.x-center.x,target.y-center.y)<=settings.targetDeadzone)
+                    {
+                        state.smoothedPoint=center;
+                        state.smoothingTrackId=state.trackId;
+                        state.smoothingInitialized=true;
+                    }
+                    else if(!state.smoothingInitialized||state.smoothingTrackId!=state.trackId)
+                    {
+                        state.smoothedPoint=target;
+                        state.smoothingTrackId=state.trackId;
+                        state.smoothingInitialized=true;
+                    }
+                    else
+                    {
+                        const double response=1.0/(1.0+settings.trackingSmoothing);
+                        state.smoothedPoint.x+=(target.x-state.smoothedPoint.x)*response;
+                        state.smoothedPoint.y+=(target.y-state.smoothedPoint.y)*response;
+                    }
+                    state.Object->pivotX=state.smoothedPoint.x;
+                    state.Object->pivotY=state.smoothedPoint.y;
+                }
+                else
+                    state.smoothingInitialized=false;
             }
             if(state.Object&&now-state.updatedAt<=std::chrono::milliseconds(trackerStaleTimeoutMs(captureFps.load())))
             {
@@ -310,6 +344,10 @@ void mouseThreadFunction(MouseThread& mouseThread)
                     const auto delta=mouseThread.getMotionCompensationSince(detectionTimestamp);
                     selected.point.x-=delta.first;selected.point.y-=delta.second;
                 }
+                const NodeGraph::Point center{stream->width*0.5,stream->height*0.5};
+                if(settings.targetDeadzone>0.0&&
+                    std::hypot(selected.point.x-center.x,selected.point.y-center.y)<=settings.targetDeadzone)
+                    selected.point=center;
             }
             else if(state.Object){state.Object.reset();state.trackId=-1;state.observed=state.moveEligible=false;}
             return selected;

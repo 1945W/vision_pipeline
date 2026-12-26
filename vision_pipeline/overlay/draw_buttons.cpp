@@ -108,6 +108,7 @@ void draw_buttons()
 {
     if (OverlayUI::BeginSection("Hotkeys", "buttons_section_hotkeys"))
     {
+        ImGui::TextDisabled("F -> Toggle Settings Overlay");
         drawBindingRowsAndMarkDirty("Objecting", config.button_Objecting);
         drawBindingRowsAndMarkDirty("Trigger", config.button_Trigger);
         drawBindingRowsAndMarkDirty("Zoom", config.button_zoom);

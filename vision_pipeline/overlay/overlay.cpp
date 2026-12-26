@@ -1903,6 +1903,8 @@ void OverlayThread()
     OverlayThreadConfigSnapshot overlayCfg = SnapshotOverlayThreadConfig();
     bool lastExcludeFromCapture = overlayCfg.excludeFromCapture;
     bool overlayHotkeyWasDown = false;
+    bool settingsToggleWasDown = false;
+    const std::vector<std::string> settingsToggleKey{"F"};
     Overlay_SetDisplayAffinity(g_hwnd, lastExcludeFromCapture);
 
     while (!shouldExit)
@@ -1943,7 +1945,15 @@ void OverlayThread()
             Overlay_SetDisplayAffinity(g_hwnd, lastExcludeFromCapture);
         }
 
-        const bool overlayHotkeyDown = isAnyKeyPressedWin32Only(overlayCfg.buttonOpenOverlay);
+        const bool settingsToggleDown = isAnyKeyPressedWin32Only(settingsToggleKey);
+        const bool textInputFocused = g_overlayVisible && ImGui::GetCurrentContext() &&
+            ImGui::GetIO().WantTextInput;
+        if (settingsToggleDown && !settingsToggleWasDown && !textInputFocused)
+            SetOverlayVisible(!g_overlayVisible);
+        settingsToggleWasDown = settingsToggleDown;
+
+        const bool overlayHotkeyDown = !settingsToggleDown &&
+            isAnyKeyPressedWin32Only(overlayCfg.buttonOpenOverlay);
         if (overlayHotkeyDown && !overlayHotkeyWasDown)
         {
             SetOverlayVisible(!g_overlayVisible);

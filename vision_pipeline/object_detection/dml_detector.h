@@ -64,8 +64,6 @@ private:
 
     std::vector<float> input_tensor_values;
     cv::Mat preprocessBgrBuffer;
-    cv::Mat preprocessResizeBuffer;
-    cv::Mat preprocessFloatBuffer;
     cv::Mat preprocessGrayResizeBuffer;
     cv::Mat preprocessGrayFloatBuffer;
 
@@ -82,7 +80,8 @@ private:
         std::string* error);
     Ort::SessionOptions createSessionOptions(
         bool useDirectML,
-        GraphOptimizationLevel graphOptimizationLevel);
+        GraphOptimizationLevel graphOptimizationLevel,
+        bool enableMemPattern);
     void preprocessFrameToTensor(const cv::Mat& frame, float* dst, int Object_w, int Object_h);
     Ort::MemoryInfo memory_info;
 };

@@ -24,6 +24,7 @@ Config settings()
     c.kalman_velocity_damping=3;c.kalman_max_velocity=30000;c.kalman_warmup_frames=4;
     c.kalman_compensate_detection_delay=true;c.kalman_additional_prediction_ms=-80;
     c.kalman_reset_timeout_sec=0.7f;c.prediction_futurePositions=36;c.draw_futurePositions=true;
+    c.tracking_smoothing=2.5f;c.target_deadzone=8.5f;c.target_switch_delay_ms=400;
     c.minSpeedMultiplier=0.5f;c.maxSpeedMultiplier=2.0f;c.snapRadius=12;c.nearRadius=80;
     c.speedCurveExponent=10;c.snapBoostFactor=2;c.fovX=110;c.fovY=75;
     c.wind_mouse_enabled=true;c.wind_G=12;c.wind_W=8;c.wind_M=15;c.wind_D=6;
@@ -58,6 +59,21 @@ void testFreshAndPortable()
     migrateLegacySettings(imported,c);
     require(parameter(first(imported,NodeKind::WindMotion),"wind_G")==12,"Version 3 import read unrelated global settings");
     require(parameter(first(imported,NodeKind::MouseProfile),"sens")==1.75,"Import did not preserve independent profile");
+}
+void testTrackingTuningPersistsInTrackerNode()
+{
+    auto c=settings();auto workspace=defaults();migrateLegacySettings(workspace,c,true);
+    const auto& tracker=first(workspace,NodeKind::TrackDetections);
+    require(parameter(tracker,"tracking_smoothing")==2.5,"Tracking smoothing was not migrated");
+    require(parameter(tracker,"target_deadzone")==8.5,"Target deadzone was not migrated");
+    require(parameter(tracker,"target_switch_delay_ms")==400,"Target switch delay was not migrated");
+    std::string encoded,error;require(serialize(workspace,encoded,error),error.c_str());
+    Workspace loaded;require(deserialize(encoded,loaded,error),error.c_str());
+    c.tracking_smoothing=10;c.target_deadzone=1;c.target_switch_delay_ms=50;
+    migrateLegacySettings(loaded,c);
+    const auto& persisted=first(loaded,NodeKind::TrackDetections);
+    require(parameter(persisted,"tracking_smoothing")==2.5&&parameter(persisted,"target_deadzone")==8.5&&
+        parameter(persisted,"target_switch_delay_ms")==400,"Graph-owned tracking tuning was overwritten or not persisted");
 }
 Workspace legacyWorkspace()
 {
@@ -194,6 +210,6 @@ void testLegacyMouseProfilesBecomeDisabledCalibrationNodes()
 }
 int main()
 {
-    try{testLegacyMouseProfilesBecomeDisabledCalibrationNodes();testFreshAndPortable();testLegacyDependencies();testFullLegacyGraphAndZeroProfile();testVersionThreeAddsVisionWithoutResettingControls();testExistingGraphsGetExplicitModelsWithoutOverridingInputs();testModelInitializationRespectsBackendAndAmbiguity();testDepthModelsResolveSharedLegacyAndCustomLocations();std::cout<<"Node config migration tests passed\n";return 0;}
+    try{testLegacyMouseProfilesBecomeDisabledCalibrationNodes();testFreshAndPortable();testTrackingTuningPersistsInTrackerNode();testLegacyDependencies();testFullLegacyGraphAndZeroProfile();testVersionThreeAddsVisionWithoutResettingControls();testExistingGraphsGetExplicitModelsWithoutOverridingInputs();testModelInitializationRespectsBackendAndAmbiguity();testDepthModelsResolveSharedLegacyAndCustomLocations();std::cout<<"Node config migration tests passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

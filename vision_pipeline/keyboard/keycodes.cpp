@@ -55,7 +55,7 @@ std::unordered_map<std::string, int> KeyCodes::key_code_map =
     {"C", 'C'},
     {"D", 'D'},
     {"E", 'E'},
-    {"F", 'F'},
+    {"F", 0x46},
     {"G", 'G'},
     {"H", 'H'},
     {"I", 'I'},

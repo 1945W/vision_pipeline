@@ -46,7 +46,7 @@ private:
     std::mutex latestFrameMutex_;
     std::condition_variable latestFrameCv_;
     cv::Mat latestRawFrame_;
-    uint64_t frameSeq_{ 0 };
+    std::atomic<uint64_t> frameSeq_{ 0 };
     uint64_t consumedFrameSeq_{ 0 };
     std::atomic<uint64_t> readerFrameCount_{ 0 };
     uint64_t conversionMicrosTotal_{ 0 };

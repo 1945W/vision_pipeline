@@ -8,6 +8,7 @@
 #include "nodes/node_config_bridge.h"
 #include "nodes/vision_outputs.h"
 #include "keyboard/graph_key_state.h"
+#include "trackerTarget.h"
 
 #include <algorithm>
 #include <cmath>
@@ -985,15 +986,55 @@ void selectionNodesUseTheirOwnFilteredStreams()
     }
     require(matched,"Each selection node must consume its own filtered list, class and confidence");
 }
+void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
+{
+    resetFixture();
+    using K=NodeGraph::NodeKind;
+    auto workspace=NodeGraph::service().workspace();
+    auto& graph=workspace.graphs[1];graph.nodes.clear();graph.links.clear();graph.groups.clear();
+    for(const auto& entry:std::vector<std::pair<int,K>>{{1,K::Detections},{2,K::ObjectTracker},
+        {3,K::Boolean},{4,K::ObjectObserved},{5,K::AutoTriggerOutput}})
+        graph.nodes.push_back(NodeGraph::defaultNode(entry.second,entry.first));
+    graph.nodes[1].parameters["tracking_smoothing"]=3.0;
+    graph.nodes[1].parameters["target_deadzone"]=20.0;
+    graph.links={{1,0,2,0},{3,0,2,1},{2,0,4,0},{4,0,5,0},{2,0,5,1}};
+    std::string error;require(NodeGraph::service().publish(workspace,error),error.c_str());
+
+    auto state=std::make_shared<FakeState>();FakeInput input(state);auto mouse=makeMouse(&input);
+    auto readPoint=[&](int boxX) {
+        require(detectionBuffer.setForGeneration(detectionBuffer.currentGeneration(),
+            {cv::Rect(boxX,140,20,40)},{0},{0.9f},Clock::now()),"Tracking test detection must publish");
+        for(int attempt=0;attempt<40;++attempt)
+        {
+            for(const auto& sample:NodeGraph::service().telemetry().graphs[1])
+                if(sample.nodeId==2&&sample.value.valid&&sample.value.Object.valid&&sample.value.Object.fresh)
+                    return sample.value.Object.point;
+            std::this_thread::sleep_for(5ms);
+        }
+        throw std::runtime_error("Tracking test selection did not update");
+    };
+    {
+        MouseLoop loop(*mouse);
+        const auto initial=readPoint(100);
+        require(std::abs(initial.x-110.0)<0.01,"Initial target point was changed unexpectedly");
+        const auto smoothed=readPoint(120);
+        require(std::abs(smoothed.x-115.0)<1.0,"Tracking smoothing did not damp the frame-to-frame target delta");
+        const auto deadzoned=readPoint(150);
+        require(std::abs(deadzoned.x-160.0)<0.01&&std::abs(deadzoned.y-160.0)<0.01,
+            "Target deadzone did not suppress correction at the capture center");
+    }
+}
 void applicationReloadPreservesGraphSettings()
 {
     resetFixture();Config current=config;current.capture_method="duplication_api";current.ai_model="graph.onnx";current.capture_fps=91;current.arduino_port="COM4";
     const auto path=std::filesystem::temp_directory_path()/("vp_app_reload_"+std::to_string(Clock::now().time_since_epoch().count())+".ini");
     struct Cleanup{std::filesystem::path path;~Cleanup(){std::error_code error;std::filesystem::remove(path,error);}} cleanup{path};
-    {std::ofstream file(path);file<<"capture_method = udp_capture\ndetection_resolution = 640\ncapture_fps = 30\nai_model = unrelated.onnx\nfovX = 120\narduino_port = COM99\ninput_method = ARDUINO\nbutton_exit = F10\nlocal_mcp_enabled = false\n[Games]\nOTHER = 10,0.05,0.05\n";}
+    {std::ofstream file(path);file<<"capture_method = udp_capture\ndetection_resolution = 640\ncapture_fps = 30\nai_model = unrelated.onnx\nfovX = 120\ntracking_smoothing = 3.5\ntarget_deadzone = 4.5\ntarget_switch_delay_ms = 350\narduino_port = COM99\ninput_method = ARDUINO\nbutton_exit = F10\nlocal_mcp_enabled = false\n[Games]\nOTHER = 10,0.05,0.05\n";}
     const auto previous=current;require(current.reloadApplicationSettings(path.string()),"Application reload failed");
     require(current.capture_method=="duplication_api"&&current.detection_resolution==320&&current.capture_fps==91&&current.ai_model=="graph.onnx"&&current.fovX==previous.fovX,"Reload imported old INI values into graph-owned runtime settings");
     require(current.arduino_port=="COM99"&&current.button_exit==std::vector<std::string>{"F10"}&&!current.sameInputDeviceSettings(previous),"Application reload lost device/hotkey changes");
+    require(current.tracking_smoothing==3.5f&&current.target_deadzone==4.5f&&current.target_switch_delay_ms==350,
+        "Tracking control values were not reloaded from config.ini");
     require(!current.local_mcp_enabled,"Application reload re-enabled disabled MCP access");
     auto uiOnly=current;uiOnly.overlay_opacity=252;require(uiOnly.sameInputDeviceSettings(current),"An appearance change requires a device reconnect");
     current.makcu_firmware="Medius";
@@ -1003,6 +1044,46 @@ void applicationReloadPreservesGraphSettings()
     require(firmwareOnly.makcu_firmware=="standard","Firmware setting was not reloaded");
     auto firmwareChanged=current;firmwareChanged.makcu_firmware="standard";
     require(!firmwareChanged.sameInputDeviceSettings(current),"Firmware change must trigger a device reconnect");
+}
+void trackerSwitchDelayUsesElapsedTime()
+{
+    ObjectSelectionSettings settings;
+    settings.filterClasses=false;settings.preferHead=false;settings.mergeHeadBody=false;settings.applyOffsets=false;
+    settings.targetSwitchDelayMs=100;
+    MultiObjectTracker tracker;
+    const auto start=Clock::now();
+    const std::vector<cv::Rect> firstTarget{cv::Rect(20,140,20,40)};
+    const std::vector<int> firstClass{0};
+    tracker.update(firstTarget,firstClass,320,320,false,true,settings,{},start);
+    const int original=tracker.getLockedTrackId();
+    require(original>0,"Tracker did not acquire its initial target");
+
+    const std::vector<cv::Rect> bothTargets{cv::Rect(20,140,20,40),cv::Rect(140,140,20,40)};
+    const std::vector<int> bothClasses{0,0};
+    tracker.update(bothTargets,bothClasses,320,320,false,true,settings,{},start+10ms);
+    require(tracker.getLockedTrackId()==original,"Closer candidate bypassed switch delay");
+    tracker.update(bothTargets,bothClasses,320,320,false,true,settings,{},start+50ms);
+    require(tracker.getLockedTrackId()==original,"Closer candidate switched before its delay elapsed");
+    tracker.update(bothTargets,bothClasses,320,320,false,true,settings,{},start+111ms);
+    require(tracker.getLockedTrackId()!=original,"Closer candidate did not switch after its delay elapsed");
+
+    tracker.reset();
+    tracker.update(firstTarget,firstClass,320,320,false,true,settings,{},start);
+    const int disappearing=tracker.getLockedTrackId();
+    tracker.update({}, {},320,320,false,true,settings,{},start+50ms);
+    require(tracker.getLockedTrackId()==disappearing,"Missing target was released before the delay");
+    tracker.update({}, {},320,320,false,true,settings,{},start+151ms);
+    require(tracker.getLockedTrackId()==-1,"Missing target remained locked past the delay");
+
+    tracker.reset();
+    tracker.update(firstTarget,firstClass,320,320,false,true,settings,{},start);
+    const int returning=tracker.getLockedTrackId();
+    tracker.update({}, {},320,320,false,true,settings,{},start+50ms);
+    tracker.update(firstTarget,firstClass,320,320,false,true,settings,{},start+100ms);
+    tracker.update({}, {},320,320,false,true,settings,{},start+149ms);
+    require(tracker.getLockedTrackId()==returning,"Returning target did not reset the loss timer");
+    tracker.update({}, {},320,320,false,true,settings,{},start+251ms);
+    require(tracker.getLockedTrackId()==-1,"Reset loss timer did not expire after the full delay");
 }
 void physicalKeyNodesRejectInjectedMouseButtons()
 {
@@ -1025,6 +1106,8 @@ void physicalKeyNodesRejectInjectedMouseButtons()
 int main()
 {
     const std::pair<const char*, std::function<void()>> tests[] = {
+        { "tracker switch delay uses elapsed time", trackerSwitchDelayUsesElapsedTime },
+        { "tracking smoothing and deadzone", trackingSmoothingAndDeadzoneApplyToSelectedPoints },
         { "application reload preserves graph settings", applicationReloadPreservesGraphSettings },
         { "physical key nodes reject synthetic feedback", physicalKeyNodesRejectInjectedMouseButtons },
         { "idle stop and device lifetime", idleStopAndDeviceLifetime },
