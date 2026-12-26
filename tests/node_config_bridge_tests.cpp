@@ -43,7 +43,7 @@ Config settings()
 const Node& first(const Workspace& workspace,NodeKind kind)
 {
     for(const auto& graph:workspace.graphs)for(const auto& node:graph.nodes)if(node.kind==kind)return node;
-    throw std::runtime_error("Expected node missing");
+    throw std::runtime_error("Expected node missing: "+std::to_string(static_cast<int>(kind)));
 }
 void testFreshAndPortable()
 {
