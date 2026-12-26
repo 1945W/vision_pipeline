@@ -303,17 +303,35 @@ void xyRatioScalesOnlyVerticalMovement()
     node.parameters["fov_x"]=node.parameters["fov_y"]=90;
     node.parameters["sens"]=node.parameters["yaw"]=node.parameters["pitch"]=1;
     node.parameters["deceleration_radius_px"]=0;
-    const auto balanced=mouse->graphMouseDelta(160,240,1,{160,160},node);
+    for(const NodeGraph::Point calibration: {NodeGraph::Point{}, NodeGraph::Point{2,3}})
+    for(double pointX: {160.0,200.0})
+    {
+        node.parameters["xy_ratio"]=50;
+        const auto balanced=mouse->graphMouseDelta(pointX,240,1,{160,160},node,-1,calibration);
+        node.parameters["xy_ratio"]=0;
+        const auto lower=mouse->graphMouseDelta(pointX,240,1,{160,160},node,-1,calibration);
+        node.parameters["xy_ratio"]=100;
+        const auto upper=mouse->graphMouseDelta(pointX,240,1,{160,160},node,-1,calibration);
+        require(balanced.hasPreciseCounts&&lower.hasPreciseCounts&&upper.hasPreciseCounts,
+            "Mouse conversion did not preserve precise count values");
+        require((pointX==160||balanced.preciseCounts.x!=0)&&
+            std::abs(lower.preciseCounts.y-balanced.preciseCounts.y*0.2)<1e-9&&
+            std::abs(upper.preciseCounts.y-balanced.preciseCounts.y*1.8)<1e-9&&
+            balanced.preciseCounts.x==lower.preciseCounts.x&&balanced.preciseCounts.x==upper.preciseCounts.x,
+            "X/Y ratio did not scale vertical movement around the balanced midpoint");
+    }
+
+    node.parameters["xy_ratio"]=50;
+    const auto balanced=NodeGraph::pixelsToCounts({40,80},NodeGraph::mouseCalibration(node,{320,320}));
     node.parameters["xy_ratio"]=0;
-    const auto lower=mouse->graphMouseDelta(160,240,1,{160,160},node);
+    const auto lower=NodeGraph::pixelsToCounts({40,80},NodeGraph::mouseCalibration(node,{320,320}));
     node.parameters["xy_ratio"]=100;
-    const auto upper=mouse->graphMouseDelta(160,240,1,{160,160},node);
-    require(balanced.hasPreciseCounts&&lower.hasPreciseCounts&&upper.hasPreciseCounts,
-        "Mouse conversion did not preserve precise count values");
-    require(std::abs(lower.preciseCounts.y-balanced.preciseCounts.y*0.2)<1e-9&&
+    const auto upper=NodeGraph::pixelsToCounts({40,80},NodeGraph::mouseCalibration(node,{320,320}));
+    require(balanced.hasPreciseCounts&&lower.hasPreciseCounts&&upper.hasPreciseCounts&&balanced.preciseCounts.x!=0&&
+        std::abs(lower.preciseCounts.y-balanced.preciseCounts.y*0.2)<1e-9&&
         std::abs(upper.preciseCounts.y-balanced.preciseCounts.y*1.8)<1e-9&&
         balanced.preciseCounts.x==lower.preciseCounts.x&&balanced.preciseCounts.x==upper.preciseCounts.x,
-        "X/Y ratio did not scale vertical movement around the balanced midpoint");
+        "Split mouse conversion did not apply the X/Y ratio only to vertical movement");
 }
 void configProfilesPersistIndependently()
 {
