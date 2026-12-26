@@ -181,6 +181,10 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                 set("class_player", config.class_player); set("class_head", config.class_head);
                 set("disable_PrimaryTarget", config.disable_PrimaryTarget);
                 set("body_y_offset", config.body_y_offset); set("head_y_offset", config.head_y_offset);
+                set("target_y_anchor", config.target_y_anchor);
+                set("target_stickiness", config.target_stickiness);
+                set("action_zone_width", config.action_zone_width);
+                set("action_zone_height", config.action_zone_height);
                 if (legacy || seedDefaults)
                 {
                     set("tracking_smoothing", config.tracking_smoothing);

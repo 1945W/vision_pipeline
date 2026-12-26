@@ -270,6 +270,12 @@ void mouseThreadFunction(MouseThread& mouseThread)
             settings.targetSwitchDelayMs=static_cast<int>(std::clamp(NodeGraph::parameter(node,"target_switch_delay_ms"),0.0,5000.0));
             settings.confidenceThreshold=std::clamp(NodeGraph::parameter(node,"confidence_threshold"),0.0,1.0);
             settings.stickyLock=static_cast<int>(std::clamp(NodeGraph::parameter(node,"sticky_lock"),0.0,100.0));
+            settings.targetYAnchor=std::clamp(NodeGraph::parameter(node,"target_y_anchor"),0.0,1.0);
+            settings.targetStickiness=std::clamp(NodeGraph::parameter(node,"target_stickiness"),0.0,2048.0);
+            settings.actionZoneWidth=static_cast<int>(std::clamp(
+                NodeGraph::parameter(node,"action_zone_width"),0.0,stream->width));
+            settings.actionZoneHeight=static_cast<int>(std::clamp(
+                NodeGraph::parameter(node,"action_zone_height"),0.0,stream->height));
             const bool disablePrimaryTarget=NodeGraph::parameter(node,"disable_PrimaryTarget")!=0;
             const auto now=std::chrono::steady_clock::now();
             if(state.version!=stream->version)
@@ -342,7 +348,11 @@ void mouseThreadFunction(MouseThread& mouseThread)
                         state.smoothingTrackId=state.trackId;
                         state.smoothingInitialized=true;
                     }
-                    else
+                    else if(mode==2)
+                    {
+                        state.smoothedPoint=target;
+                    }
+                    else if(mode!=2)
                     {
                         const double response=1.0/(1.0+settings.trackingSmoothing);
                         state.smoothedPoint.x+=(target.x-state.smoothedPoint.x)*response;

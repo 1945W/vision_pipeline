@@ -342,6 +342,35 @@ void configProfilesPersistIndependently()
         "Loading profile 2 did not restore its independent tuning values");
     require(!profiles.saveProfile(0)&&!profiles.loadProfile(4),"An invalid profile index was accepted");
 }
+void profileOneStartsWithBaselineDefaults()
+{
+    const auto directory=std::filesystem::temp_directory_path()/
+        ("vp_profile_one_defaults_"+std::to_string(Clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    struct Cleanup
+    {
+        std::filesystem::path path;
+        ~Cleanup(){std::error_code error;std::filesystem::remove_all(path.parent_path(),error);}
+    } cleanup{directory/"config.ini"};
+    const auto path=directory/"config.ini";
+    Config baseline{};
+    require(baseline.loadConfig(path.string()),"Could not create baseline configuration");
+    require(baseline.detection_resolution==512&&baseline.capture_fps==120&&
+        baseline.virtual_camera_width==1280&&baseline.virtual_camera_heigth==720&&
+        baseline.virtual_camera_name=="NVision 2.0 [DSHOW #0]",
+        "Baseline capture defaults did not request 1280x720 at 120 FPS with DirectShow");
+    require(baseline.confidence_threshold==0.5f&&baseline.action_zone_width==280&&
+        baseline.action_zone_height==280&&baseline.target_y_anchor==0.35f&&
+        baseline.target_stickiness==40.0f&&baseline.tracking_smoothing==0.35f&&
+        baseline.minSpeedMultiplier==0.5f&&baseline.maxSpeedMultiplier==0.5f&&
+        baseline.deceleration_radius_px==85.0f&&baseline.deceleration_curve==1.8f&&
+        baseline.inner_deadzone_px==6.0f&&baseline.outer_deadzone_px==12.0f&&
+        baseline.predictionInterval==0.010f&&baseline.fixed_input_size&&!baseline.verbose,
+        "Baseline tracking, DirectML, or logging defaults were not initialized");
+    require(baseline.loadProfile(1)&&baseline.detection_resolution==512&&baseline.capture_fps==120&&
+        baseline.action_zone_width==280&&baseline.target_y_anchor==0.35f,
+        "A new Profile 1 did not persist the baseline preset");
+}
 void captureGeometryUsesOnlyNodeTuning()
 {
     resetFixture();auto mouse=makeMouse(nullptr);auto node=NodeGraph::defaultNode(NodeGraph::NodeKind::MouseDelta,1);
@@ -1155,6 +1184,7 @@ void trackerSwitchDelayUsesElapsedTime()
     ObjectSelectionSettings settings;
     settings.filterClasses=false;settings.preferHead=false;settings.mergeHeadBody=false;settings.applyOffsets=false;
     settings.targetSwitchDelayMs=100;
+    settings.actionZoneWidth=100;settings.actionZoneHeight=100;settings.maxMissedFrames=2;
     MultiObjectTracker tracker;
     const auto start=Clock::now();
     const std::vector<cv::Rect> firstTarget{cv::Rect(20,140,20,40)};
@@ -1178,7 +1208,7 @@ void trackerSwitchDelayUsesElapsedTime()
     tracker.update({}, {},320,320,false,true,settings,{},start+50ms);
     require(tracker.getLockedTrackId()==disappearing,"Missing target was released before the delay");
     tracker.update({}, {},320,320,false,true,settings,{},start+151ms);
-    require(tracker.getLockedTrackId()==-1,"Missing target remained locked past the delay");
+    require(tracker.getLockedTrackId()==-1,"Target was not released after the configured missed-frame limit");
 
     tracker.reset();
     tracker.update(firstTarget,firstClass,320,320,false,true,settings,{},start);
@@ -1188,7 +1218,40 @@ void trackerSwitchDelayUsesElapsedTime()
     tracker.update({}, {},320,320,false,true,settings,{},start+149ms);
     require(tracker.getLockedTrackId()==returning,"Returning target did not reset the loss timer");
     tracker.update({}, {},320,320,false,true,settings,{},start+251ms);
-    require(tracker.getLockedTrackId()==-1,"Reset loss timer did not expire after the full delay");
+    require(tracker.getLockedTrackId()==-1,"Returning target did not expire after the configured missed-frame limit");
+}
+void trackerAnchorFilterAndActionZoneStickiness()
+{
+    ObjectSelectionSettings settings;
+    settings.filterClasses=false;settings.preferHead=false;settings.mergeHeadBody=false;
+    settings.targetYAnchor=0.35;settings.trackingSmoothing=1.0;
+    settings.actionZoneWidth=280;settings.actionZoneHeight=280;
+    MultiObjectTracker tracker;
+    const auto start=Clock::now();
+    tracker.update({cv::Rect(140,100,20,40)},{0},320,320,false,true,settings,{},start);
+    const int track=tracker.getLockedTrackId();
+    tracker.update({cv::Rect(150,100,20,40)},{0},320,320,false,true,settings,{},start+16ms);
+    LockedObjectInfo info;
+    require(tracker.getLockedObject(info)&&info.trackId==track&&
+        std::abs(info.Object.pivotX-155.0)<0.1&&std::abs(info.Object.pivotY-114.0)<0.1,
+        "Tracker did not filter the proportional Y anchor before velocity estimation");
+
+    settings.trackingSmoothing=0;settings.targetSwitchDelayMs=0;
+    tracker.reset();
+    tracker.update({cv::Rect(20,140,20,40)},{0},320,320,false,true,settings,{},start);
+    const int insideZone=tracker.getLockedTrackId();
+    tracker.update({cv::Rect(20,140,20,40),cv::Rect(140,140,20,40)},{0,0},
+        320,320,false,true,settings,{},start+16ms);
+    require(tracker.getLockedTrackId()==insideZone,
+        "Tracker switched away from a locked target that remained inside the action zone");
+
+    settings.actionZoneWidth=100;settings.actionZoneHeight=100;
+    tracker.reset();
+    tracker.update({cv::Rect(20,140,20,40)},{0},320,320,false,true,settings,{},start);
+    tracker.update({cv::Rect(20,140,20,40),cv::Rect(140,140,20,40)},{0,0},
+        320,320,false,true,settings,{},start+16ms);
+    require(tracker.getLockedTrackId()!=-1&&tracker.getLockedTrackId()!=insideZone,
+        "Tracker did not allow a target switch after the locked target left the action zone");
 }
 void trackerConfidenceHysteresisRetainsOnlyTheLockedTrack()
 {
@@ -1235,6 +1298,7 @@ int main()
 {
     const std::pair<const char*, std::function<void()>> tests[] = {
         { "tracker switch delay uses elapsed time", trackerSwitchDelayUsesElapsedTime },
+        { "tracker anchor filter and action-zone stickiness", trackerAnchorFilterAndActionZoneStickiness },
         { "tracker confidence hysteresis", trackerConfidenceHysteresisRetainsOnlyTheLockedTrack },
         { "tracking smoothing and deadzone", trackingSmoothingAndDeadzoneApplyToSelectedPoints },
         { "action zone and progressive deceleration", trackingControllerGatesAndDecelerates },
@@ -1247,6 +1311,7 @@ int main()
         { "split mouse conversion preserves precision", splitMouseConversionMatchesCombined },
         { "X/Y ratio scales vertical movement", xyRatioScalesOnlyVerticalMovement },
         { "configuration profiles persist independently", configProfilesPersistIndependently },
+        { "Profile 1 starts with baseline defaults", profileOneStartsWithBaselineDefaults },
         { "motion feedback uses graph calibration", motionFeedbackUsesOnlyGraphCalibration },
         { "auto-Trigger hold and disable", autoTriggerHoldsThenReleasesWhenDisabled },
         { "loop exit releases button", loopExitReleasesButton },

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <mutex>
 #include <memory>
+#include <thread>
 #include "../modules/makcu/include/makcu.h"
 
 #if defined(interface)
@@ -61,6 +62,8 @@ public:
 private:
     bool sendCommand(const std::string& command);
     bool sendCommandLocked(const std::string& command);
+    bool connectStandard(const std::string& port);
+    void reconnectLoop();
     void setButtonState(uint8_t button, bool pressed);
     void clearButtonStates();
 
@@ -68,12 +71,15 @@ private:
     std::unique_ptr<makcu::Device> device_;
     struct MediusDevice* mediusDev = nullptr;
     std::string serial_port_;
-    unsigned int baud_rate_;
+    unsigned int configured_baud_rate_{ 4000000 };
     FirmwareMode firmware_mode_;
     bool verbose_logging_{ false };
     std::atomic<bool> is_open_;
     std::atomic<bool> has_sent_move_{false};
     std::atomic<bool> last_move_succeeded_{false};
+    std::atomic<bool> stop_reconnect_{ false };
+    std::thread reconnect_thread_;
+    mutable std::mutex device_mutex_;
     std::mutex write_mutex_;
 };
 

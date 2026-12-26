@@ -477,6 +477,7 @@ VirtualCameraCapture::VirtualCameraCapture(
             Fourcc('Y', 'U', 'Y', '2')
         };
         negotiatedFourcc_.clear();
+        bool accepted = false;
         for (const int format : preferredFormats)
         {
             cap_->set(cv::CAP_PROP_FOURCC, format);
@@ -490,12 +491,16 @@ VirtualCameraCapture::VirtualCameraCapture(
             if (actual == format && (captureFps_ < 100 || actualFps >= 90.0))
             {
                 negotiatedFourcc_ = FourccToString(actual);
+                accepted = true;
                 break;
             }
+            if (actual == format)
+                negotiatedFourcc_ = FourccToString(actual);
         }
         if (negotiatedFourcc_.empty())
             negotiatedFourcc_ = FourccToString(static_cast<int>(cap_->get(cv::CAP_PROP_FOURCC)));
         cap_->set(cv::CAP_PROP_CONVERT_RGB, negotiatedFourcc_ == "NV12" ? 0 : 1);
+        return accepted;
     };
     const auto updateActualDimensions = [&]()
     {
@@ -506,7 +511,9 @@ VirtualCameraCapture::VirtualCameraCapture(
         if (actualHeight > 0)
             h = actualHeight;
     };
-    negotiateFormat();
+    bool formatAccepted = negotiateFormat();
+    if (!formatAccepted && cap_->get(cv::CAP_PROP_FPS) >= 90.0)
+        throw std::runtime_error("[VirtualCamera] Unable to negotiate a preferred capture format");
     updateActualDimensions();
 
     if (captureFps_ >= 100 && (w >= 1920 || autoMode) && cap_->get(cv::CAP_PROP_FPS) < 90.0)
@@ -523,9 +530,11 @@ VirtualCameraCapture::VirtualCameraCapture(
         cap_->set(cv::CAP_PROP_FRAME_WIDTH, even(w));
         cap_->set(cv::CAP_PROP_FRAME_HEIGHT, even(h));
         cap_->set(cv::CAP_PROP_FPS, captureFps_);
-        negotiateFormat();
+        formatAccepted = negotiateFormat();
         updateActualDimensions();
     }
+    if (!formatAccepted)
+        throw std::runtime_error("[VirtualCamera] Unable to negotiate a preferred capture format and frame rate");
 
     captureWidth = std::max(2, w);
     captureHeight = std::max(2, h);
@@ -585,12 +594,19 @@ void VirtualCameraCapture::ReadFrames()
             if (verbose_)
                 std::cerr << "[VirtualCamera] Reader failed: " << e.what() << std::endl;
             if (!fallbackAttempted &&
-                std::chrono::steady_clock::now() - readerStartedAt >= std::chrono::seconds(2) &&
                 readerFrameCount_.load(std::memory_order_relaxed) == 0)
             {
-                fallbackAttempted = true;
-                if (TryFallbackToDirectShow())
+                if (std::chrono::steady_clock::now() - readerStartedAt >= std::chrono::seconds(2))
+                {
+                    fallbackAttempted = true;
+                    if (TryFallbackToDirectShow())
+                        continue;
+                }
+                else
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
                     continue;
+                }
             }
             break;
         }
@@ -650,6 +666,11 @@ bool VirtualCameraCapture::TryFallbackToDirectShow()
         if (captureFps_ > 0)
             cap_->set(cv::CAP_PROP_FPS, captureFps_);
         negotiatedFourcc_ = FourccToString(static_cast<int>(cap_->get(cv::CAP_PROP_FOURCC)));
+        if (negotiatedFourcc_ != "MJPG")
+        {
+            cap_->release();
+            continue;
+        }
         cap_->set(cv::CAP_PROP_CONVERT_RGB, negotiatedFourcc_ == "NV12" ? 0 : 1);
         if (verbose_)
             std::cout << "[VirtualCamera] Reader stalled; switched to DSHOW MJPG" << std::endl;
