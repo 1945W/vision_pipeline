@@ -915,7 +915,15 @@ void predictionNodesKeepIndependentState()
     require(std::abs(actual.first - expected.first) < 0.000001 &&
         std::abs(actual.second - expected.second) < 0.000001,
         "Prediction node filters must not consume another node's observations");
-    require(actual.first>unprojected.first+1.0,
+    tracking::trackingKalman2D reference;
+    tracking::trackingKalmanSettings settings;
+    settings.warmup_frames=0;
+    reference.setSettings(settings);
+    reference.update(100,160,0.016,0.0);
+    const auto projection=reference.update(115,160,0.016,0.1);
+    require(projection.predicted_x>projection.estimate_x &&
+        std::abs(actual.first-projection.predicted_x)<0.000001 &&
+        std::abs(unprojected.first-projection.estimate_x)<0.000001,
         "Configured lookahead must project motion when the optional prediction lead is zero");
 }
 
