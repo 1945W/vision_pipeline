@@ -441,6 +441,61 @@ void nearestSelectionPreservesDetectionGeometry()
     }
 }
 
+void autoTriggerScopeUsesDetectionGeometry()
+{
+    resetFixture();
+    NodeGraph::Context context;
+    context.trackingHeld = true;
+    context.center = {160, 160};
+    auto frame = std::make_shared<NodeGraph::DetectionFrame>();
+    frame->width = frame->height = 320;
+    frame->objects = {{140, 120, 40, 80, 0, 0.9}};
+    context.detections = frame;
+    bool observed = true;
+    context.selectObject = [&](int, const NodeGraph::DetectionStream& stream, bool, const NodeGraph::Node& node) {
+        std::vector<cv::Rect> boxes;
+        std::vector<int> classes;
+        for (const auto& detection : stream->objects)
+        {
+            boxes.emplace_back(static_cast<int>(detection.x), static_cast<int>(detection.y),
+                static_cast<int>(detection.width), static_cast<int>(detection.height));
+            classes.push_back(detection.classId);
+        }
+        ObjectSelectionSettings settings;
+        settings.targetYAnchor = NodeGraph::parameter(node, "target_y_anchor");
+        const std::unique_ptr<vision_pipelineObject> object(sortObjects(boxes, classes, 320, 320, false, settings));
+        NodeGraph::ObjectData result;
+        if (object)
+        {
+            result.x = object->x; result.y = object->y;
+            result.width = object->w; result.height = object->h;
+            result.point = {object->pivotX, object->pivotY};
+            result.classId = object->classId;
+            result.valid = true; result.observed = observed;
+        }
+        return result;
+    };
+
+    for (double anchor : {0.0, 0.35, 1.0})
+    {
+        setNodeParameter(NodeGraph::NodeKind::ChooseObject, "target_y_anchor", anchor);
+        require(NodeGraph::service().evaluate(context).autoTrigger,
+            "Centered detection must be in scope regardless of its tracking anchor");
+    }
+    frame = std::make_shared<NodeGraph::DetectionFrame>(*frame);
+    frame->objects[0].x = 200;
+    context.detections = frame;
+    require(!NodeGraph::service().evaluate(context).autoTrigger, "Outside detection must not trigger");
+    frame = std::make_shared<NodeGraph::DetectionFrame>(*frame);
+    frame->objects[0].x = 140;
+    context.detections = frame;
+    observed = false;
+    require(!NodeGraph::service().evaluate(context).autoTrigger, "Unobserved detection must not trigger");
+    observed = true;
+    setNodeParameter(NodeGraph::NodeKind::AutoTriggerEnabled, "enabled", 0);
+    require(!NodeGraph::service().evaluate(context).autoTrigger, "Disabled Auto-Trigger must not trigger");
+}
+
 void autoTriggerHoldsThenReleasesWhenDisabled()
 {
     resetFixture();
@@ -1370,6 +1425,7 @@ int main()
         { "Profile 1 starts with baseline defaults", profileOneStartsWithBaselineDefaults },
         { "motion feedback uses graph calibration", motionFeedbackUsesOnlyGraphCalibration },
         { "nearest selection preserves detection geometry", nearestSelectionPreservesDetectionGeometry },
+        { "auto-Trigger scope uses detection geometry", autoTriggerScopeUsesDetectionGeometry },
         { "auto-Trigger hold and disable", autoTriggerHoldsThenReleasesWhenDisabled },
         { "loop exit releases button", loopExitReleasesButton },
         { "pause rejects late inference", pauseRejectsLateResultsAndReleasesButton },
