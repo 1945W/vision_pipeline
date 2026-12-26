@@ -73,7 +73,9 @@ void testPerNodeSettingsAndPorts()
     Service s;Fixture f;auto w=defaults();auto& g=w.graphs[0];int time=0,estimate=0;
     for(auto& n:g.nodes){if(n.kind==NodeKind::PredictionTime){time=n.id;n.parameters["lookahead"]=0.25;}if(n.kind==NodeKind::MotionEstimate)estimate=n.id;}
     publish(s,w);require(s.evaluate(f.context).trackingPoint.x==22.5,"Detached optional pin must use node parameter");
-    constant(g,71,0.5);g.links.push_back({71,0,time,0});publish(s,w);require(s.evaluate(f.context).trackingPoint.x==25,"Wired pin must override parameter");constant(g,72,1,true);g.links.push_back({72,0,estimate,1});publish(s,w);require(s.evaluate(f.context).trackingPoint.x==20,"Reset pin must reach estimator");
+    constant(g,71,0.5);g.links.push_back({71,0,time,0});publish(s,w);require(s.evaluate(f.context).trackingPoint.x==25,"Wired pin must override parameter when prediction lead is zero");
+    node(g,time).parameters["prediction_lead"]=100;publish(s,w);require(std::abs(s.evaluate(f.context).trackingPoint.x-21.5)<1e-9,"Positive prediction lead must override wired lookahead");
+    node(g,time).parameters["prediction_lead"]=0;constant(g,72,1,true);g.links.push_back({72,0,estimate,1});publish(s,w);require(s.evaluate(f.context).trackingPoint.x==20,"Reset pin must reach estimator");
     auto revision=s.revision();node(g,estimate).parameters["kalman_measurement_noise"]=123;publish(s,w);require(s.revision()>revision,"Algorithm settings must change revision");revision=s.revision();node(g,estimate).x+=32;node(g,estimate).collapsed=true;g.groups[0].title="Renamed";publish(s,w);require(s.revision()==revision,"Layout must preserve execution revision");
 }
 void testAxisRatioInCalibratedMousePath()
