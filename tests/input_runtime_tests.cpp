@@ -908,11 +908,15 @@ void predictionNodesKeepIndependentState()
     interleaved->graphPredict(1, 100, 160, time,prediction,0.1,false);
     interleaved->graphPredict(2, 700, 160, time,prediction,0.1,false);
     isolated->graphPredict(1, 100, 160, time,prediction,0.1,false);
+    isolated->graphPredict(3, 100, 160, time,prediction,0.0,false);
     const auto actual = interleaved->graphPredict(1, 115, 160, time + 16ms,prediction,0.1,false);
     const auto expected = isolated->graphPredict(1, 115, 160, time + 16ms,prediction,0.1,false);
+    const auto unprojected = isolated->graphPredict(3, 115, 160, time + 16ms,prediction,0.0,false);
     require(std::abs(actual.first - expected.first) < 0.000001 &&
         std::abs(actual.second - expected.second) < 0.000001,
         "Prediction node filters must not consume another node's observations");
+    require(actual.first>unprojected.first+1.0,
+        "Configured lookahead must project motion when the optional prediction lead is zero");
 }
 
 void nodeProfilesIgnoreGlobalTuning()
@@ -1049,28 +1053,34 @@ void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
     std::string error;require(NodeGraph::service().publish(workspace,error),error.c_str());
 
     auto state=std::make_shared<FakeState>();FakeInput input(state);auto mouse=makeMouse(&input);
-    auto readPoint=[&](int boxX,NodeGraph::Point expected,double tolerance) {
+    auto readPoint=[&](int boxX) {
         require(detectionBuffer.setForGeneration(detectionBuffer.currentGeneration(),
             {cv::Rect(boxX,140,20,40)},{0},{0.9f},Clock::now()),"Tracking test detection must publish");
-        for(int attempt=0;attempt<40;++attempt)
+        int version;
+        {std::lock_guard<std::mutex> lock(detectionBuffer.mutex);version=detectionBuffer.version;}
+        const auto deadline=Clock::now()+2s;
+        while(Clock::now()<deadline)
         {
             const auto telemetry=NodeGraph::service().telemetry();
+            bool received=false;
             for(const auto& sample:telemetry.graphs[1])
-                if(sample.nodeId==2&&sample.value.valid&&sample.value.Object.valid&&
-                    std::abs(sample.value.Object.point.x-expected.x)<tolerance&&
-                    std::abs(sample.value.Object.point.y-expected.y)<tolerance)
-                    return sample.value.Object.point;
+                if(sample.nodeId==1&&sample.value.valid&&sample.value.detections&&
+                    sample.value.detections->version==version)received=true;
+            if(received)
+                for(const auto& sample:telemetry.graphs[1])
+                    if(sample.nodeId==2&&sample.value.valid&&sample.value.Object.valid&&sample.value.Object.observed)
+                        return sample.value.Object.point;
             std::this_thread::sleep_for(5ms);
         }
         throw std::runtime_error("Tracking test selection did not update");
     };
     {
         MouseLoop loop(*mouse);
-        const auto initial=readPoint(100,{110.0,160.0},0.01);
+        const auto initial=readPoint(100);
         require(std::abs(initial.x-110.0)<0.01,"Initial target point was changed unexpectedly");
-        const auto smoothed=readPoint(120,{115.0,160.0},1.0);
+        const auto smoothed=readPoint(120);
         require(std::abs(smoothed.x-115.0)<1.0,"Tracking smoothing did not damp the frame-to-frame target delta");
-        const auto deadzoned=readPoint(150,{160.0,160.0},0.01);
+        const auto deadzoned=readPoint(150);
         require(std::abs(deadzoned.x-160.0)<0.01&&std::abs(deadzoned.y-160.0)<0.01,
             "Target deadzone did not suppress correction at the capture center");
     }

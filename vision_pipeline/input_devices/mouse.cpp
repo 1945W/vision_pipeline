@@ -405,12 +405,11 @@ std::pair<double, double> MouseThread::graphPredict(int nodeKey, double pointX, 
         const double fade=std::max(4.0,deadzone*0.5);
         const double amount=std::clamp((distance-deadzone)/fade,0.0,1.0);
         lookahead*=amount*amount*(3.0-2.0*amount);
-        if(NodeGraph::parameter(node,"kalman_compensate_detection_delay")!=0)
-            lookahead+=std::clamp(std::chrono::duration<double>(
-                std::chrono::steady_clock::now()-observationTime).count(),0.0,0.35);
-        lookahead+=NodeGraph::parameter(node,"kalman_additional_prediction_ms")*0.001;
     }
-    else lookahead=0.0;
+    if(NodeGraph::parameter(node,"kalman_compensate_detection_delay")!=0)
+        lookahead+=std::clamp(std::chrono::duration<double>(
+            std::chrono::steady_clock::now()-observationTime).count(),0.0,0.35);
+    lookahead+=NodeGraph::parameter(node,"kalman_additional_prediction_ms")*0.001;
     lookahead=std::clamp(lookahead,0.0,1.5);
     const auto state=graphPredictionStates.find(nodeKey);if(state!=graphPredictionStates.end())state->second.lookaheadSec=lookahead;
     const auto result=NodeGraph::projectPoint(motion.position,motion.velocity,lookahead,motion.damping,motion.ready);
