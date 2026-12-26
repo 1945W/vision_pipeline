@@ -1146,6 +1146,7 @@ void selectionNodesUseTheirOwnFilteredStreams()
             {4,K::Boolean},{5,K::ObjectObserved}}) graph.nodes.push_back(NodeGraph::defaultNode(entry.second,entry.first));
         graph.nodes[1].parameters["class_a"]=index;graph.nodes[1].parameters["class_b_enabled"]=0;
         graph.nodes[2].parameters["confidence_threshold"]=0.15;
+        graph.nodes[2].parameters["target_y_anchor"]=index==0?0.1:0.9;
         graph.nodes[3].value=1;
         graph.links={{1,0,2,0},{2,0,3,0},{4,0,3,1},{3,0,5,0}};
         if(index==0)
@@ -1171,12 +1172,31 @@ void selectionNodesUseTheirOwnFilteredStreams()
         std::this_thread::sleep_for(10ms);
         const auto telemetry=NodeGraph::service().telemetry();bool first=false,second=false;
         for(const auto& sample:telemetry.graphs[0])if(sample.nodeId==3&&sample.value.valid)
-            first=sample.value.Object.valid&&sample.value.Object.classId==0&&std::abs(sample.value.Object.confidence-0.25)<0.001;
+            first=sample.value.Object.valid&&sample.value.Object.classId==0&&std::abs(sample.value.Object.confidence-0.25)<0.001&&
+                std::abs(sample.value.Object.point.y-128.0)<0.001;
         for(const auto& sample:telemetry.graphs[1])if(sample.nodeId==3&&sample.value.valid)
-            second=sample.value.Object.valid&&sample.value.Object.classId==1&&std::abs(sample.value.Object.confidence-0.95)<0.001;
+            second=sample.value.Object.valid&&sample.value.Object.classId==1&&std::abs(sample.value.Object.confidence-0.95)<0.001&&
+                std::abs(sample.value.Object.point.y-147.0)<0.001;
         matched=first&&second;
     }
     require(matched,"Each selection node must consume its own filtered list, class and confidence");
+
+    require(detectionBuffer.setForGeneration(detectionBuffer.currentGeneration(),
+        {cv::Rect(200,120,20,30)},{1},{0.8f},Clock::now()),"Remaining detection must publish");
+    bool retainedIndependently=false;
+    for(int attempt=0;attempt<20&&!retainedIndependently;++attempt)
+    {
+        std::this_thread::sleep_for(5ms);
+        const auto telemetry=NodeGraph::service().telemetry();bool missingFirst=false,observedSecond=false;
+        for(const auto& sample:telemetry.graphs[0])if(sample.nodeId==3&&sample.value.valid)
+            missingFirst=sample.value.Object.valid&&!sample.value.Object.observed&&sample.value.Object.missedFrames==1&&
+                sample.value.Object.classId==0&&std::abs(sample.value.Object.confidence-0.25)<0.001;
+        for(const auto& sample:telemetry.graphs[1])if(sample.nodeId==3&&sample.value.valid)
+            observedSecond=sample.value.Object.valid&&sample.value.Object.observed&&sample.value.Object.missedFrames==0&&
+                sample.value.Object.classId==1&&std::abs(sample.value.Object.confidence-0.8)<0.001;
+        retainedIndependently=missingFirst&&observedSecond;
+    }
+    require(retainedIndependently,"Each selection node must retain its own tracker state when the other stream changes");
 }
 void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
 {
