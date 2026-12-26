@@ -18,6 +18,8 @@
 #include "imgui/imgui.h"
 #include "imgui/imgui_internal.h"
 #include "config.h"
+#include "runtime/input_state.h"
+#include "overlay/config_dirty.h"
 #include "path_utf8.h"
 #include "keycodes.h"
 #include "overlay/overlay.h"
@@ -42,7 +44,7 @@ extern Config config;
 namespace
 {
 using namespace NodeGraph;
-struct PendingGraphEdit{bool reload=false;int offset=0,Stabilization=0;bool head=false;std::string applicationWarning;};
+struct PendingGraphEdit{bool reload=false;int offset=0,Stabilization=0;bool head=false;std::string applicationWarning;bool applySettings=false;};
 std::mutex pendingGraphMutex;
 std::vector<PendingGraphEdit> pendingGraphEdits;
 constexpr const char* GraphFile = "node_graphs.ini";
@@ -5213,6 +5215,23 @@ bool NodeEditor_ApplyAllyPanelSettings(const Config& settings,int bodyClass,
     int headClass,int ObjectMode,std::string& error)
 {
     auto workspace=NodeGraph::service().workspace();
+    const Config::GameProfile* gameProfile=nullptr;
+    const auto selectedProfile=settings.game_profiles.find(settings.active_game);
+    if(selectedProfile!=settings.game_profiles.end())gameProfile=&selectedProfile->second;
+    else
+    {
+        const auto unifiedProfile=settings.game_profiles.find("UNIFIED");
+        if(unifiedProfile!=settings.game_profiles.end())gameProfile=&unifiedProfile->second;
+    }
+    const bool hasTracker=std::any_of(workspace.graphs.begin(),workspace.graphs.end(),[](const NodeGraph::Graph& graph){
+        if(!graph.active||!graph.enabled)return false;
+        return std::any_of(graph.nodes.begin(),graph.nodes.end(),[](const NodeGraph::Node& node){
+            return !node.disabled&&!node.bypassed&&
+                (node.kind==NodeGraph::NodeKind::TrackDetections||
+                 node.kind==NodeGraph::NodeKind::ObjectTracker||
+                 (node.kind==NodeGraph::NodeKind::Object&&NodeGraph::parameter(node,"mode")==2));
+        });
+    });
     bool changed=false;
     for(auto& graph:workspace.graphs)
     {
@@ -5226,6 +5245,23 @@ bool NodeEditor_ApplyAllyPanelSettings(const Config& settings,int bodyClass,
             changed|=setQuickParameter(node,"max_speed",settings.maxSpeedMultiplier);
             changed|=setQuickParameter(node,"fov_x",settings.fovX);
             changed|=setQuickParameter(node,"fov_y",settings.fovY);
+            changed|=setQuickParameter(node,"xy_ratio",settings.xy_ratio);
+            changed|=setQuickParameter(node,"snap_radius",settings.snapRadius);
+            changed|=setQuickParameter(node,"near_radius",settings.nearRadius);
+            changed|=setQuickParameter(node,"exponent",settings.speedCurveExponent);
+            changed|=setQuickParameter(node,"snap_boost",settings.snapBoostFactor);
+
+            if(gameProfile&&(node.kind==NodeGraph::NodeKind::MouseDelta||
+                node.kind==NodeGraph::NodeKind::MouseCalibration||
+                node.kind==NodeGraph::NodeKind::MouseProfile))
+            {
+                changed|=setQuickParameter(node,"sens",gameProfile->sens);
+                changed|=setQuickParameter(node,"yaw",gameProfile->yaw);
+                changed|=setQuickParameter(node,"pitch",gameProfile->pitch);
+                changed|=setQuickParameter(node,"fov_scaled",gameProfile->fovScaled?1.0:0.0);
+                changed|=setQuickParameter(node,"base_fov",gameProfile->baseFOV);
+                changed|=setQuickText(node,"profile_name",gameProfile->name);
+            }
 
             if(node.kind==NodeGraph::NodeKind::Object||
                 node.kind==NodeGraph::NodeKind::ObjectTracker||
@@ -5238,6 +5274,8 @@ bool NodeEditor_ApplyAllyPanelSettings(const Config& settings,int bodyClass,
                 changed|=setQuickParameter(node,"tracking_smoothing",settings.tracking_smoothing);
                 changed|=setQuickParameter(node,"target_deadzone",settings.target_deadzone);
                 changed|=setQuickParameter(node,"target_switch_delay_ms",settings.target_switch_delay_ms);
+                changed|=setQuickParameter(node,"confidence_threshold",settings.confidence_threshold);
+                changed|=setQuickParameter(node,"sticky_lock",settings.sticky_lock);
             }
             if(node.kind==NodeGraph::NodeKind::Object||
                 node.kind==NodeGraph::NodeKind::ObjectTracker||
@@ -5259,7 +5297,47 @@ bool NodeEditor_ApplyAllyPanelSettings(const Config& settings,int bodyClass,
                 changed|=setQuickParameter(node,"capture_fps",settings.capture_fps);
             }
             if(node.kind==NodeGraph::NodeKind::Inference)
+            {
                 changed|=setQuickText(node,"model_path",settings.ai_model);
+                changed|=setQuickParameter(node,"confidence_threshold",
+                    settings.confidence_threshold*(hasTracker?
+                        1.0-0.5*settings.sticky_lock/100.0:1.0));
+            }
+            if(node.kind==NodeGraph::NodeKind::Prediction||
+                node.kind==NodeGraph::NodeKind::MotionEstimate||
+                node.kind==NodeGraph::NodeKind::PredictionTime||
+                node.kind==NodeGraph::NodeKind::ProjectPoint||
+                node.kind==NodeGraph::NodeKind::FutureTrail)
+            {
+                changed|=setQuickParameter(node,"prediction_lead",settings.prediction_lead);
+                changed|=setQuickParameter(node,"target_deadzone",settings.target_deadzone);
+                changed|=setQuickParameter(node,"kalman_enabled",settings.kalman_enabled?1.0:0.0);
+                changed|=setQuickParameter(node,"kalman_process_noise_position",settings.kalman_process_noise_position);
+                changed|=setQuickParameter(node,"kalman_process_noise_velocity",settings.kalman_process_noise_velocity);
+                changed|=setQuickParameter(node,"kalman_measurement_noise",settings.kalman_measurement_noise);
+                changed|=setQuickParameter(node,"kalman_velocity_damping",settings.kalman_velocity_damping);
+                changed|=setQuickParameter(node,"kalman_max_velocity",settings.kalman_max_velocity);
+                changed|=setQuickParameter(node,"kalman_warmup_frames",settings.kalman_warmup_frames);
+                changed|=setQuickParameter(node,"kalman_reset_timeout_sec",settings.kalman_reset_timeout_sec);
+                changed|=setQuickParameter(node,"kalman_compensate_detection_delay",
+                    settings.kalman_compensate_detection_delay?1.0:0.0);
+                changed|=setQuickParameter(node,"kalman_additional_prediction_ms",settings.kalman_additional_prediction_ms);
+                changed|=setQuickParameter(node,"prediction_futurePositions",settings.prediction_futurePositions);
+                changed|=setQuickParameter(node,"draw_futurePositions",settings.draw_futurePositions?1.0:0.0);
+                if(node.kind==NodeGraph::NodeKind::Prediction||
+                    node.kind==NodeGraph::NodeKind::MotionEstimate||
+                    node.kind==NodeGraph::NodeKind::PredictionTime||
+                    node.kind==NodeGraph::NodeKind::FutureTrail)
+                    changed|=setQuickParameter(node,"lookahead",settings.predictionInterval);
+            }
+            if(node.kind==NodeGraph::NodeKind::WindMotion)
+            {
+                changed|=setQuickParameter(node,"enabled",settings.wind_mouse_enabled?1.0:0.0);
+                changed|=setQuickParameter(node,"wind_G",settings.wind_G);
+                changed|=setQuickParameter(node,"wind_W",settings.wind_W);
+                changed|=setQuickParameter(node,"wind_M",settings.wind_M);
+                changed|=setQuickParameter(node,"wind_D",settings.wind_D);
+            }
         }
     }
 
@@ -5275,6 +5353,11 @@ void NodeEditor_RequestReload(const std::string& applicationWarning)
     std::lock_guard<std::mutex> lock(pendingGraphMutex);
     if(pendingGraphEdits.size()<64)pendingGraphEdits.push_back({true,0,0,false,applicationWarning});
 }
+void NodeEditor_RequestAllyPanelSettings()
+{
+    std::lock_guard<std::mutex> lock(pendingGraphMutex);
+    if(pendingGraphEdits.size()<64)pendingGraphEdits.push_back({false,0,0,false,{},true});
+}
 void NodeEditor_RequestTuning(int offsetDirection,int StabilizationDirection,bool head)
 {
     std::lock_guard<std::mutex> lock(pendingGraphMutex);
@@ -5287,6 +5370,16 @@ void NodeEditor_ProcessPendingActions()
     for(const auto& command:pending)
     {
         std::string error;
+        if(command.applySettings)
+        {
+            NodeEditor_EndInteraction(true);
+            Config settings=config;
+            if(!NodeEditor_ApplyAllyPanelSettings(settings,settings.class_player,
+                    settings.class_head,settings.disable_PrimaryTarget?1:0,error))
+            {editor.error=true;editor.message=error;}
+            OverlayConfig_MarkDirty();
+            continue;
+        }
         if(command.reload)
         {
             NodeEditor_EndInteraction(true);

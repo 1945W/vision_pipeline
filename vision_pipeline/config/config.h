@@ -36,6 +36,9 @@ public:
     float tracking_smoothing;
     float target_deadzone;
     int target_switch_delay_ms;
+    int xy_ratio;
+    int prediction_lead;
+    int sticky_lock;
 
     // Mouse
     int fovX;
@@ -259,6 +262,8 @@ public:
     bool loadConfig(const std::string& filename = "config.ini");
     bool saveConfig(const std::string& filename = "config.ini");
     bool reloadApplicationSettings(const std::string& filename = "config.ini");
+    bool loadProfile(int profile);
+    bool saveProfile(int profile) const;
     bool sameInputDeviceSettings(const Config& other) const;
 
     std::string joinStrings(const std::vector<std::string>& vec, const std::string& delimiter = ",");

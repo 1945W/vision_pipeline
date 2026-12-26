@@ -32,6 +32,8 @@ struct ObjectSelectionSettings
     double trackingSmoothing = 0.0;
     double targetDeadzone = 0.0;
     int targetSwitchDelayMs = 150;
+    double confidenceThreshold = 0.0;
+    int stickyLock = 0;
 };
 
 vision_pipelineObject* sortObjects(
