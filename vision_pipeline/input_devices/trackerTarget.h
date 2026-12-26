@@ -57,7 +57,11 @@ struct LockedObjectInfo
     double confidence = 0.0;
     double velocityX = 0.0;
     double velocityY = 0.0;
+    double observedPivotX = 0.0;
+    double observedPivotY = 0.0;
     vision_pipelineObject Object;
+
+    bool observedWithinDeadzone(double centerX, double centerY, double radius) const;
 };
 
 struct TrackDebugInfo
@@ -107,6 +111,8 @@ private:
         bool observedThisFrame = false;
         double pivotX = 0.0;
         double pivotY = 0.0;
+        double observedPivotX = 0.0;
+        double observedPivotY = 0.0;
         std::chrono::steady_clock::time_point lastUpdate;
     };
 

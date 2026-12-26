@@ -1235,7 +1235,23 @@ void trackerAnchorFilterAndActionZoneStickiness()
     require(tracker.getLockedObject(info)&&info.trackId==track&&
         std::abs(info.Object.pivotX-155.0)<0.1&&std::abs(info.Object.pivotY-114.0)<0.1,
         "Tracker did not filter the proportional Y anchor before velocity estimation");
+    require(info.observedThisFrame&&std::abs(info.observedPivotX-160.0)<0.01&&
+        std::abs(info.observedPivotY-114.0)<0.01,
+        "Tracker did not preserve the unsmoothed observation");
+    require(info.observedWithinDeadzone(160,114,1)&&!info.observedWithinDeadzone(160,114,0),
+        "Tracker did not apply the observation deadzone correctly");
+    tracker.update({}, {},320,320,false,true,settings,{},start+32ms);
+    require(tracker.getLockedObject(info)&&!info.observedWithinDeadzone(160,114,1),
+        "A stale observation suppressed predicted movement");
 
+    tracker.reset();settings.mergeHeadBody=true;
+    tracker.update({cv::Rect(120,120,80,80),cv::Rect(150,140,20,20)},{0,1},
+        320,320,false,true,settings,{},start);
+    require(tracker.getLockedObject(info)&&std::abs(info.observedPivotX-160.0)<0.01&&
+        std::abs(info.observedPivotY-147.0)<0.01&&info.observedWithinDeadzone(160,160,20),
+        "Merged head observation did not retain its target anchor");
+
+    settings.mergeHeadBody=false;
     settings.trackingSmoothing=0;settings.targetSwitchDelayMs=0;
     tracker.reset();
     tracker.update({cv::Rect(20,140,20,40)},{0},320,320,false,true,settings,{},start);

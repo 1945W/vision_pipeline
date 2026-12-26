@@ -297,6 +297,7 @@ void mouseThreadFunction(MouseThread& mouseThread)
                 const int previousTrackId=state.trackId;const bool hadObject=state.Object.has_value();
                 const auto observedAt=std::chrono::steady_clock::time_point(
                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(stream->timestampSeconds)));
+                bool observedInsideDeadzone=false;
                 if(mode==2)
                 {
                     state.tracker.update(boxes,classes,static_cast<int>(stream->width),static_cast<int>(stream->height),
@@ -311,6 +312,8 @@ void mouseThreadFunction(MouseThread& mouseThread)
                         state.Object=info.Object;state.trackId=info.trackId;state.observed=info.observedThisFrame;
                         state.confidence=info.confidence;state.velocityX=info.velocityX;state.velocityY=info.velocityY;state.missedFrames=info.missedFrames;
                         state.moveEligible=state.observed||allowPredictedOnlyMove(previousTrackId,hadObject,info,captureFps.load());
+                        observedInsideDeadzone=info.observedWithinDeadzone(
+                            stream->width*0.5,stream->height*0.5,settings.targetDeadzone);
                     }
                     else {state.Object.reset();state.trackId=-1;state.observed=state.moveEligible=false;}
                 }
@@ -335,8 +338,8 @@ void mouseThreadFunction(MouseThread& mouseThread)
                 {
                     const NodeGraph::Point target{state.Object->pivotX,state.Object->pivotY};
                     const NodeGraph::Point center{stream->width*0.5,stream->height*0.5};
-                    if(settings.targetDeadzone>0.0&&
-                        std::hypot(target.x-center.x,target.y-center.y)<=settings.targetDeadzone)
+                    if(observedInsideDeadzone||(settings.targetDeadzone>0.0&&
+                        std::hypot(target.x-center.x,target.y-center.y)<=settings.targetDeadzone))
                     {
                         state.smoothedPoint=center;
                         state.smoothingTrackId=state.trackId;

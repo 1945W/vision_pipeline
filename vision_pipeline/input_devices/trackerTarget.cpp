@@ -25,6 +25,12 @@ vision_pipelineObject::vision_pipelineObject(int x_, int y_, int w_, int h_, int
 {
 }
 
+bool LockedObjectInfo::observedWithinDeadzone(double centerX, double centerY, double radius) const
+{
+    return observedThisFrame && radius > 0.0 &&
+        std::hypot(observedPivotX - centerX, observedPivotY - centerY) <= radius;
+}
+
 vision_pipelineObject* sortObjects(
     const std::vector<cv::Rect>& boxes,
     const std::vector<int>& classes,
@@ -603,6 +609,8 @@ void MultiObjectTracker::update(
             t.box = d.box;
             t.pivotX = newX;
             t.pivotY = newY;
+            t.observedPivotX = d.pivotX;
+            t.observedPivotY = d.pivotY;
             t.classId = d.classId;
             t.confidence = d.confidence;
             t.hits += 1;
@@ -644,6 +652,8 @@ void MultiObjectTracker::update(
         t.observedThisFrame = true;
         t.pivotX = d.pivotX;
         t.pivotY = d.pivotY;
+        t.observedPivotX = d.pivotX;
+        t.observedPivotY = d.pivotY;
         t.lastUpdate = now;
         tracks_.push_back(t);
     }
@@ -744,6 +754,8 @@ bool MultiObjectTracker::getLockedObject(LockedObjectInfo& out) const
     out.confidence = t.confidence;
     out.velocityX = t.velocity.x;
     out.velocityY = t.velocity.y;
+    out.observedPivotX = t.observedPivotX;
+    out.observedPivotY = t.observedPivotY;
     out.Object = vision_pipelineObject(
         static_cast<int>(std::lround(t.box.x)),
         static_cast<int>(std::lround(t.box.y)),

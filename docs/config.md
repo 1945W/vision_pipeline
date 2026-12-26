@@ -103,7 +103,7 @@ See [FFmpeg sender examples](guides/udp-capture.md) and [Circle FOV setup](guide
 | `kalman_additional_prediction_ms` | `0.0` | Extra prediction time in milliseconds. |
 | `kalman_reset_timeout_sec` | `0.5` | Resets tracking after this long without detections. |
 | `tracking_smoothing` | `0.35` | EMA smoothing of selected target coordinates before velocity estimation/prediction, clamped to `0..20`. |
-| `target_deadzone` | `0.0` | Suppress corrections within this many pixels of the capture center, clamped to `0..20`. |
+| `target_deadzone` | `0.0` | Suppress corrections when the observed or smoothed target point is within this many pixels of the capture center, clamped to `0..20`. Tracker smoothing and velocity estimation remain active. |
 | `target_y_anchor` | `0.35` | Vertical target point as a fraction of the detection box height. |
 | `target_stickiness` | `40.0` | Distance-based bonus for keeping the current track. |
 | `action_zone_width` | `280` | Inner engagement-zone width in pixels, clamped to the scan window. Targets outside the zone are tracked but do not produce mouse movement. |
