@@ -15,6 +15,8 @@
 #include "overlay/node_preview.h"
 #include "path_utf8.h"
 #include "overlay/overlay.h"
+#include "runtime/input_state.h"
+#include "runtime/thread_loops.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -159,11 +161,84 @@ void draw_ally_panel()
         ObjectDefaultsRead = true;
     }
 
+    bool configChanged = false;
+    bool graphChanged = false;
+    bool captureChanged = false;
+    bool inputChanged = false;
+    bool profileChanged = false;
+    static int displayedProfile = 0;
+    const int selectedProfile = activeConfigProfile.load();
+    if (displayedProfile != 0 && displayedProfile != selectedProfile)
+    {
+        bodyClass = config.class_player;
+        headClass = config.class_head;
+        ObjectMode = config.disable_PrimaryTarget ? 1 : 0;
+        configChanged = graphChanged = profileChanged = true;
+    }
+    displayedProfile = selectedProfile;
+
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 9.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(12.0f, 12.0f));
 
+    for (int i = 1; i <= 3; ++i)
+    {
+        if (i > 1)
+            ImGui::SameLine();
+        const bool active = activeConfigProfile.load() == i;
+        if (active)
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (ImGui::Button(("Profile " + std::to_string(i)).c_str()))
+        {
+            if (!active)
+            {
+                bool loaded = false;
+                const Config previous = config;
+                loaded = config.loadProfile(i);
+                if (loaded && !config.sameInputDeviceSettings(previous))
+                    inputChanged = true;
+                if (loaded && (config.capture_method != previous.capture_method ||
+                    config.capture_Object != previous.capture_Object ||
+                    config.capture_window_title != previous.capture_window_title ||
+                    config.capture_fps != previous.capture_fps ||
+                    config.detection_resolution != previous.detection_resolution))
+                    captureChanged = true;
+                if (loaded && config.ai_model != previous.ai_model)
+                    detector_model_changed = true;
+                if (loaded)
+                {
+                    activeConfigProfile = i;
+                    displayedProfile = i;
+                    bodyClass = config.class_player;
+                    headClass = config.class_head;
+                    ObjectMode = config.disable_PrimaryTarget ? 1 : 0;
+                    configChanged = graphChanged = profileChanged = true;
+                }
+            }
+        }
+        if (active)
+            ImGui::PopStyleColor();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save Profile"))
+    {
+        const int profile = activeConfigProfile.load();
+        config.saveProfile(profile);
+    }
+    ImGui::SameLine();
+    const char* stateText[] = {"Idle", "Target in FOV", "Locked / Deadzone"};
+    const ImVec4 stateColor[] = {
+        ImVec4(0.45f, 0.45f, 0.48f, 1.0f),
+        ImVec4(0.20f, 0.72f, 0.36f, 1.0f),
+        ImVec4(0.90f, 0.62f, 0.18f, 1.0f)
+    };
+    const int telemetryState = std::clamp(g_trackingTelemetryState.load(), 0, 2);
+    ImGui::Text("Capture %.0f FPS  |  Inference %.0f FPS  |  E2E %.1f ms  |",
+        static_cast<double>(captureFps.load()), g_inferenceFps.load(), g_endToEndLatencyMs.load());
+    ImGui::SameLine();
+    ImGui::TextColored(stateColor[telemetryState], "%s", stateText[telemetryState]);
     ImGui::Text("ROG Ally Control Panel");
     ImGui::TextDisabled("Capture, model, tracking tuning and MAKCU status at a glance.");
+
     if (ImGui::Button("Save Config", ImVec2(190.0f, 44.0f)))
     {
         OverlayConfig_SaveNow();
@@ -232,11 +307,6 @@ void draw_ally_panel()
 
     ImGui::Spacing();
     const float columnWidth = std::max(1.0f, (totalWidth - gap * 2.0f) / 3.0f);
-    bool configChanged = false;
-    bool graphChanged = false;
-    bool captureChanged = false;
-    bool inputChanged = false;
-
     ImGui::BeginChild("##capture_model_card", ImVec2(columnWidth, 520.0f),
         ImGuiChildFlags_Borders);
     cardHeading("Capture & Model", "Select the capture source and active detection model.");
@@ -395,6 +465,18 @@ void draw_ally_panel()
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::SliderFloat("##targetDeadzone", &config.target_deadzone, 0.0f, 20.0f, "%.1f"))
         configChanged = graphChanged = true;
+    ImGui::TextUnformatted("X/Y Axis Sensitivity Ratio");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::SliderInt("##xyRatio", &config.xy_ratio, 0, 100))
+        configChanged = graphChanged = true;
+    ImGui::TextUnformatted("Velocity Prediction Lead");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::SliderInt("##predictionLead", &config.prediction_lead, 0, 100))
+        configChanged = graphChanged = true;
+    ImGui::TextUnformatted("Sticky Lock (Confidence Hysteresis)");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::SliderInt("##stickyLock", &config.sticky_lock, 0, 100))
+        configChanged = graphChanged = true;
     ImGui::TextUnformatted("Target Switch Delay (ms)");
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::InputInt("##targetSwitchDelay", &config.target_switch_delay_ms, 1, 10))
@@ -483,6 +565,8 @@ void draw_ally_panel()
         {
             editError.clear();
         }
+        if (profileChanged)
+            OverlayConfig_MarkDirty();
     }
 
     if (!editError.empty())

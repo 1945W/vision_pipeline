@@ -12,6 +12,7 @@ void NodeEditor_SetPreview(bool preview);
 void NodeEditor_Flush();
 bool NodeEditor_ApplyAllyPanelSettings(const Config& settings, int bodyClass,
     int headClass, int ObjectMode, std::string& error);
+void NodeEditor_RequestAllyPanelSettings();
 void NodeEditor_EndInteraction(bool preserveViewport = false);
 void NodeEditor_PreserveViewport();
 bool NodeEditor_ToolbarContainsPoint(float x, float y);

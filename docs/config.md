@@ -105,6 +105,9 @@ See [FFmpeg sender examples](guides/udp-capture.md) and [Circle FOV setup](guide
 | `tracking_smoothing` | `0.0` | Tracking output damping, clamped to `0..20`. |
 | `target_deadzone` | `0.0` | Suppress corrections within this many pixels of the capture center, clamped to `0..20`. |
 | `target_switch_delay_ms` | `150` | Delay before releasing a missing target or switching to a closer target, clamped to `0..5000`. |
+| `xy_ratio` | `50` | Vertical movement ratio relative to horizontal, clamped to `0..100` (`50` is balanced; endpoints are `0.2x` and `1.8x`). |
+| `prediction_lead` | `0` | Kalman velocity lead from disabled (`0`) to `0.15` seconds (`100`), smoothly attenuated near the center deadzone. |
+| `sticky_lock` | `30` | Confidence hysteresis for a locked track, clamped to `0..100`; `100` permits retention down to half the acquisition threshold. |
 | `snapRadius` | `1.5` | Close Object snap radius. |
 | `nearRadius` | `25.0` | Radius where near-Object behavior starts. |
 | `speedCurveExponent` | `3.0` | Curve shape for speed scaling. |
@@ -112,6 +115,8 @@ See [FFmpeg sender examples](guides/udp-capture.md) and [Circle FOV setup](guide
 | `easynoStabilization` | `false` | Enables simple Stabilization compensation. |
 | `easynoStabilizationstrength` | `0.0` | Stabilization compensation strength. |
 | `input_method` | `WIN32` | Output/control method. See below. |
+
+The settings overlay can save and load three tuning profiles. Each profile stores a full configuration in `profile_1.ini`, `profile_2.ini`, or `profile_3.ini` beside `config.ini`; use the Profile buttons or `F5`, `F6`, and `F7` to switch profiles. The overlay telemetry line reports capture/inference FPS, end-to-end latency, and the current target-lock state.
 
 ## Input Method
 

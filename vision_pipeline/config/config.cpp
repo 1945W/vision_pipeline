@@ -79,6 +79,9 @@ bool Config::loadConfig(const std::string& filename)
         tracking_smoothing = 0.0f;
         target_deadzone = 0.0f;
         target_switch_delay_ms = 150;
+        xy_ratio = 50;
+        prediction_lead = 0;
+        sticky_lock = 30;
 
         // Mouse
         fovX = 106;
@@ -412,6 +415,9 @@ bool Config::loadConfig(const std::string& filename)
     tracking_smoothing = std::clamp(tracking_smoothing, 0.0f, 20.0f);
     target_deadzone = std::clamp(target_deadzone, 0.0f, 20.0f);
     target_switch_delay_ms = std::clamp(get_long("target_switch_delay_ms", 150), 0, 5000);
+    xy_ratio = std::clamp(get_long("xy_ratio", 50), 0, 100);
+    prediction_lead = std::clamp(get_long("prediction_lead", 0), 0, 100);
+    sticky_lock = std::clamp(get_long("sticky_lock", 30), 0, 100);
 
     // Mouse
     fovX = get_long("fovX", 106);
@@ -701,7 +707,10 @@ bool Config::saveConfig(const std::string& filename)
         << "tracker_enabled = " << (tracker_enabled ? "true" : "false") << "\n"
         << "tracking_smoothing = " << std::clamp(std::isfinite(tracking_smoothing) ? tracking_smoothing : 0.0f, 0.0f, 20.0f) << "\n"
         << "target_deadzone = " << std::clamp(std::isfinite(target_deadzone) ? target_deadzone : 0.0f, 0.0f, 20.0f) << "\n"
-        << "target_switch_delay_ms = " << std::clamp(target_switch_delay_ms, 0, 5000) << "\n\n";
+        << "target_switch_delay_ms = " << std::clamp(target_switch_delay_ms, 0, 5000) << "\n"
+        << "xy_ratio = " << std::clamp(xy_ratio, 0, 100) << "\n"
+        << "prediction_lead = " << std::clamp(prediction_lead, 0, 100) << "\n"
+        << "sticky_lock = " << std::clamp(sticky_lock, 0, 100) << "\n\n";
 
     // Mouse
     file << "# Mouse move\n"
@@ -972,6 +981,7 @@ bool Config::reloadApplicationSettings(const std::string& filename)
     COPY(makcu_baudrate);COPY(makcu_port);COPY(makcu_enable_keys);COPY(makcu_firmware);
     COPY(button_Objecting);COPY(button_Trigger);COPY(button_zoom);COPY(button_exit);COPY(button_pause);COPY(button_reload_config);COPY(button_open_overlay);COPY(enable_arrows_settings);
     COPY(tracking_smoothing);COPY(target_deadzone);COPY(target_switch_delay_ms);
+    COPY(xy_ratio);COPY(prediction_lead);COPY(sticky_lock);
     COPY(overlay_opacity);COPY(overlay_ui_scale);COPY(overlay_sidebar_collapsed);COPY(overlay_exclude_from_capture);COPY(local_mcp_enabled);
     COPY(overlay_x);COPY(overlay_y);COPY(overlay_width);COPY(overlay_height);
     COPY(cpuCoreReserveCount);COPY(systemMemoryReserveMB);COPY(verbose);
@@ -980,5 +990,35 @@ bool Config::reloadApplicationSettings(const std::string& filename)
 #endif
     COPY(config_path);
 #undef COPY
+    return true;
+}
+
+bool Config::saveProfile(int profile) const
+{
+    if (profile < 1 || profile > 3)
+        return false;
+    Config snapshot = *this;
+    std::filesystem::path base = config_path.empty() ?
+        std::filesystem::absolute("config.ini") : std::filesystem::path(config_path);
+    const auto file = base.parent_path() / ("profile_" + std::to_string(profile) + ".ini");
+    return snapshot.saveConfig(file.string());
+}
+
+bool Config::loadProfile(int profile)
+{
+    if (profile < 1 || profile > 3)
+        return false;
+    std::filesystem::path base = config_path.empty() ?
+        std::filesystem::absolute("config.ini") : std::filesystem::path(config_path);
+    const auto file = base.parent_path() / ("profile_" + std::to_string(profile) + ".ini");
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(file, error))
+        return saveProfile(profile);
+
+    Config loaded = *this;
+    if (!loaded.loadConfig(file.string()))
+        return false;
+    loaded.config_path = config_path;
+    *this = std::move(loaded);
     return true;
 }

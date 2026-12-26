@@ -336,6 +336,11 @@ void MultiObjectTracker::update(
         t.observedThisFrame = false;
 
     const size_t inputCount = std::min(boxes.size(), classes.size());
+    const double threshold = std::isfinite(settings.confidenceThreshold) ?
+        std::clamp(settings.confidenceThreshold, 0.0, 1.0) : 0.0;
+    const int lockedIndex = findTrackIndexById(lockedTrackId_);
+    const double retentionThreshold = threshold *
+        (1.0 - 0.5 * std::clamp(settings.stickyLock, 0, 100) / 100.0);
 
     std::vector<DetectionCandidate> dets;
     dets.reserve(inputCount);
@@ -359,11 +364,21 @@ void MultiObjectTracker::update(
         if (b.width <= 0 || b.height <= 0)
             continue;
 
+        const double rawConfidence = i < confidences.size() ? confidences[i] : 0.0;
+        const double confidence = std::isfinite(rawConfidence) ?
+            std::clamp(rawConfidence, 0.0, 1.0) : 0.0;
+        const bool retainsLock = lockedIndex >= 0 &&
+            iou(tracks_[lockedIndex].box, cv::Rect2f(
+                static_cast<float>(b.x), static_cast<float>(b.y),
+                static_cast<float>(b.width), static_cast<float>(b.height))) >= 0.15f;
+        if (confidence < (retainsLock ? retentionThreshold : threshold))
+            continue;
+
         const double yOffset = (cls == classHead) ? headOffset : bodyOffset;
         DetectionCandidate d;
         d.box = cv::Rect2f(static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.width), static_cast<float>(b.height));
         d.classId = cls;
-        d.confidence = i < confidences.size() ? confidences[i] : 0.0;
+        d.confidence = confidence;
         d.pivotX = b.x + b.width * 0.5;
         d.pivotY = b.y + b.height * yOffset;
         dets.push_back(d);

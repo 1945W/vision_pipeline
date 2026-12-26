@@ -146,9 +146,42 @@ bool isAnyKeyPressedWin32Only(const std::vector<std::string>& keys)
 
 void keyboardListener()
 {
+    bool previousProfileKeys[3]{};
     while (!shouldExit)
     {
         KeyboardConfigSnapshot cfg = SnapshotKeyboardConfig();
+        const char* profileKeys[] = {"F5", "F6", "F7"};
+        for (int i = 0; i < 3; ++i)
+        {
+            const bool pressed = isAnyKeyPressedWin32Only({profileKeys[i]});
+            if (pressed && !previousProfileKeys[i] && !overlayWantTextInput.load())
+            {
+                bool loaded = false;
+                {
+                    std::lock_guard<std::mutex> lock(configMutex);
+                    const Config previous = config;
+                    loaded = config.loadProfile(i + 1);
+                    if (loaded && !config.sameInputDeviceSettings(previous))
+                        input_method_changed = true;
+                    if (loaded && (config.capture_method != previous.capture_method ||
+                        config.capture_Object != previous.capture_Object ||
+                        config.capture_window_title != previous.capture_window_title))
+                        capture_method_changed = true;
+                    if (loaded && config.capture_fps != previous.capture_fps)
+                        capture_fps_changed = true;
+                    if (loaded && config.detection_resolution != previous.detection_resolution)
+                        detection_resolution_changed = true;
+                    if (loaded && config.ai_model != previous.ai_model)
+                        detector_model_changed = true;
+                }
+                if (loaded)
+                {
+                    activeConfigProfile = i + 1;
+                    NodeEditor_RequestAllyPanelSettings();
+                }
+            }
+            previousProfileKeys[i] = pressed;
+        }
 
         // Publish physical inputs. Activation policy belongs to the graphs.
         const bool operationalInput = !editorInputCaptured.load();

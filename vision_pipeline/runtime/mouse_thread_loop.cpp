@@ -90,6 +90,7 @@ void mouseThreadFunction(MouseThread& mouseThread)
     NodeGraph::DetectionStream detections;
     std::chrono::steady_clock::time_point detectionTimestamp{};
     auto lastDetectionArrival = std::chrono::steady_clock::time_point::min();
+    auto previousInferenceArrival = std::chrono::steady_clock::time_point::min();
     // Selection is state owned by Object Selection nodes. No tracker or Object
     // algorithm executes unless an evaluated graph requests its selection mode.
     std::unordered_map<int, SelectionState> selectionStates;
@@ -147,6 +148,18 @@ void mouseThreadFunction(MouseThread& mouseThread)
                 lastVersion = detectionBuffer.version;
                 hasNewDetection = true;
                 lastDetectionArrival = std::chrono::steady_clock::now();
+                if (previousInferenceArrival != std::chrono::steady_clock::time_point::min())
+                {
+                    const double interval = std::chrono::duration<double>(
+                        lastDetectionArrival - previousInferenceArrival).count();
+                    if (interval > 0.0)
+                    {
+                        const double measured = 1.0 / interval;
+                        const double previous = g_inferenceFps.load();
+                        g_inferenceFps.store(previous > 0.0 ? previous * 0.8 + measured * 0.2 : measured);
+                    }
+                }
+                previousInferenceArrival = lastDetectionArrival;
                 auto frame=std::make_shared<NodeGraph::DetectionFrame>();
                 frame->version=lastVersion;frame->generation=observationGeneration;frame->fresh=true;
                 frame->timestampSeconds=std::chrono::duration<double>(detectionTimestamp.time_since_epoch()).count();
@@ -203,6 +216,7 @@ void mouseThreadFunction(MouseThread& mouseThread)
         {
             StabilizationRemainder = 0.0;
             graphtrackingActive = false;
+            g_trackingTelemetryState = 0;
             NodeGraph::Context pausedContext;
             pausedContext.inputCaptured = inputCaptured;
             pausedContext.captureFps = captureFps.load();
@@ -246,6 +260,8 @@ void mouseThreadFunction(MouseThread& mouseThread)
             settings.trackingSmoothing=std::clamp(NodeGraph::parameter(node,"tracking_smoothing"),0.0,20.0);
             settings.targetDeadzone=std::clamp(NodeGraph::parameter(node,"target_deadzone"),0.0,20.0);
             settings.targetSwitchDelayMs=static_cast<int>(std::clamp(NodeGraph::parameter(node,"target_switch_delay_ms"),0.0,5000.0));
+            settings.confidenceThreshold=std::clamp(NodeGraph::parameter(node,"confidence_threshold"),0.0,1.0);
+            settings.stickyLock=static_cast<int>(std::clamp(NodeGraph::parameter(node,"sticky_lock"),0.0,100.0));
             const bool disablePrimaryTarget=NodeGraph::parameter(node,"disable_PrimaryTarget")!=0;
             const auto now=std::chrono::steady_clock::now();
             if(state.version!=stream->version)
@@ -256,6 +272,9 @@ void mouseThreadFunction(MouseThread& mouseThread)
                 boxes.reserve(stream->objects.size());classes.reserve(stream->objects.size());confidences.reserve(stream->objects.size());
                 for(const auto& detection:stream->objects)
                 {
+                    if(mode!=2&&detection.confidence<
+                        std::clamp(NodeGraph::parameter(node,"confidence_threshold"),0.0,1.0))
+                        continue;
                     boxes.emplace_back(static_cast<int>(std::lround(detection.x)),static_cast<int>(std::lround(detection.y)),
                         static_cast<int>(std::lround(detection.width)),static_cast<int>(std::lround(detection.height)));
                     classes.push_back(detection.classId);confidences.push_back(static_cast<float>(detection.confidence));
@@ -415,6 +434,14 @@ void mouseThreadFunction(MouseThread& mouseThread)
         context.drawError=NodeVision::nodeError;
 
         const auto actions = NodeGraph::service().evaluate(context);
+        int telemetryState = 0;
+        for (const auto& entry : selectionStates)
+        {
+            if (!entry.second.Object)
+                continue;
+            telemetryState = entry.second.trackId >= 0 ? 2 : std::max(telemetryState, 1);
+        }
+        g_trackingTelemetryState = telemetryState;
         NodeVision::retainControlDrawings(actions.activeRenderKeys);
         if(editorInputCaptured.load())
         {
@@ -438,6 +465,12 @@ void mouseThreadFunction(MouseThread& mouseThread)
             for(const auto& movement:actions.movements)mouseThread.dispatchGraphMovement(movement);
         else if (!actions.valid || !actions.tracking)
             mouseThread.clearQueuedMoves();
+        if (hasNewDetection && detectionTimestamp.time_since_epoch().count() != 0)
+        {
+            const double elapsed = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - detectionTimestamp).count();
+            g_endToEndLatencyMs.store(std::max(0.0, elapsed * 1000.0));
+        }
 
         // Stateful nodes belong to every evaluated branch, including conditions
         // in Auto Trigger/Stabilization. An inactive tracking output cannot clear their history.
