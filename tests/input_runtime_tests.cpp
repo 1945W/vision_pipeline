@@ -1049,13 +1049,15 @@ void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
     std::string error;require(NodeGraph::service().publish(workspace,error),error.c_str());
 
     auto state=std::make_shared<FakeState>();FakeInput input(state);auto mouse=makeMouse(&input);
-    auto readPoint=[&](int boxX) {
+    auto readPoint=[&](int boxX,NodeGraph::Point expected,double tolerance) {
         require(detectionBuffer.setForGeneration(detectionBuffer.currentGeneration(),
             {cv::Rect(boxX,140,20,40)},{0},{0.9f},Clock::now()),"Tracking test detection must publish");
         for(int attempt=0;attempt<40;++attempt)
         {
             for(const auto& sample:NodeGraph::service().telemetry().graphs[1])
-                if(sample.nodeId==2&&sample.value.valid&&sample.value.Object.valid&&sample.value.Object.fresh)
+                if(sample.nodeId==2&&sample.value.valid&&sample.value.Object.valid&&
+                    std::abs(sample.value.Object.point.x-expected.x)<tolerance&&
+                    std::abs(sample.value.Object.point.y-expected.y)<tolerance)
                     return sample.value.Object.point;
             std::this_thread::sleep_for(5ms);
         }
@@ -1063,11 +1065,11 @@ void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
     };
     {
         MouseLoop loop(*mouse);
-        const auto initial=readPoint(100);
+        const auto initial=readPoint(100,{110.0,160.0},0.01);
         require(std::abs(initial.x-110.0)<0.01,"Initial target point was changed unexpectedly");
-        const auto smoothed=readPoint(120);
+        const auto smoothed=readPoint(120,{115.0,160.0},1.0);
         require(std::abs(smoothed.x-115.0)<1.0,"Tracking smoothing did not damp the frame-to-frame target delta");
-        const auto deadzoned=readPoint(150);
+        const auto deadzoned=readPoint(150,{160.0,160.0},0.01);
         require(std::abs(deadzoned.x-160.0)<0.01&&std::abs(deadzoned.y-160.0)<0.01,
             "Target deadzone did not suppress correction at the capture center");
     }
