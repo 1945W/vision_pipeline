@@ -195,7 +195,8 @@ void resetFixture()
     auto workspace=NodeGraph::defaults();
     NodeGraph::migrateLegacySettings(workspace,config,true);
     std::string graphError;
-    require(NodeGraph::service().publish(workspace,graphError),"Could not reset graph fixture");
+    if(!NodeGraph::service().publish(workspace,graphError))
+        throw std::runtime_error("Could not reset graph fixture: "+graphError);
 }
 
 void setNodeParameter(NodeGraph::NodeKind kind,const char* key,double value)

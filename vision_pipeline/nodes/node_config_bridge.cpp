@@ -8,6 +8,15 @@
 
 namespace NodeGraph
 {
+namespace
+{
+int nextNodeId(const Graph& graph)
+{
+    for(int id=1;id<=static_cast<int>(MaxNodes)+1;++id)
+        if(std::none_of(graph.nodes.begin(),graph.nodes.end(),[&](const Node& node){return node.id==id;}))return id;
+    return 0;
+}
+}
 bool adjustActiveDefaults(Workspace& workspace,int offsetDirection,int StabilizationDirection,bool head)
 {
     bool changed=false;
@@ -48,8 +57,8 @@ bool importLegacyCalibrations(Workspace& workspace,const Config& config)
         if(exists)continue;
         auto& graph=workspace.graphs[owner];if(graph.nodes.size()>=MaxNodes)break;
         const auto& profile=config.game_profiles.at(name);auto calibration=original;
-        calibration.id=1;for(const auto& node:graph.nodes)calibration.id=std::max(calibration.id,node.id+1);
-        if(calibration.id>1000000)break;
+        calibration.id=nextNodeId(graph);
+        if(!calibration.id)break;
         calibration.disabled=true;calibration.textParameters["profile_name"]=name;
         calibration.parameters["sens"]=profile.sens;calibration.parameters["yaw"]=profile.yaw;calibration.parameters["pitch"]=profile.pitch;
         calibration.parameters["fov_scaled"]=profile.fovScaled;calibration.parameters["base_fov"]=profile.baseFOV;
@@ -359,11 +368,12 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                 const float y=keyNode->y;
                 for(size_t k=1;k<keys.size()&&graph.nodes.size()+2<=MaxNodes&&graph.links.size()+2<=MaxLinks;++k)
                 {
-                    int next=1;for(const auto& node:graph.nodes)next=std::max(next,node.id+1);
+                    const int next=nextNodeId(graph);
                     auto key=defaultNode(NodeKind::KeyHeld,next,static_cast<float>(k*256),y+192);
                     key.parameters["virtual_key"]=keys[k];graph.nodes.push_back(std::move(key));
-                    graph.nodes.push_back(defaultNode(NodeKind::Or,next+1,static_cast<float>(k*256),y+384));
-                    graph.links.push_back({previous,0,next+1,0});graph.links.push_back({next,0,next+1,1});previous=next+1;
+                    const int combined=nextNodeId(graph);
+                    graph.nodes.push_back(defaultNode(NodeKind::Or,combined,static_cast<float>(k*256),y+384));
+                    graph.links.push_back({previous,0,combined,0});graph.links.push_back({next,0,combined,1});previous=combined;
                 }
                 for(auto& link:graph.links)if(link.toNode==output&&link.toPort==0)link.fromNode=previous;
             }
@@ -374,16 +384,11 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
             // both dependencies explicit, preserving the old numeric order.
             std::vector<int> deltas;
             for (const auto& node : graph.nodes) if (node.kind == NodeKind::MouseDelta) deltas.push_back(node.id);
-            auto nextId = [&]() {
-                for (int candidate=1;candidate<=static_cast<int>(MaxNodes)+1;++candidate)
-                    if (std::none_of(graph.nodes.begin(),graph.nodes.end(),[&](const Node& node){return node.id==candidate;})) return candidate;
-                return 0;
-            };
             for (int deltaId : deltas)
             {
                 auto found=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const Node& node){return node.id==deltaId;});
                 const bool needsCenter=std::none_of(graph.links.begin(),graph.links.end(),[&](const Link& link){return link.toNode==deltaId&&link.toPort==2;});
-                const bool enoughSpace=graph.nodes.size()+(needsCenter?4:2)<=MaxNodes&&graph.links.size()+(needsCenter?4:2)<=MaxLinks;
+                const bool enoughSpace=graph.nodes.size()+(needsCenter?3:2)<=MaxNodes&&graph.links.size()+(needsCenter?3:2)<=MaxLinks;
                 if (!enoughSpace)
                 {
                     found->parameters["legacy_center"]=needsCenter?1:0;
@@ -394,16 +399,12 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                 std::vector<int> additions;
                 if(needsCenter)
                 {
-                    const int centerId=nextId();graph.nodes.push_back(defaultNode(NodeKind::Center,centerId,x-256,y+128));
-                    const int pointDeltaId=nextId();graph.nodes.push_back(defaultNode(NodeKind::PointDelta,pointDeltaId,x-128,y+128));
-                    for(auto& link:graph.links)if(link.toNode==deltaId&&link.toPort==0){link.toNode=pointDeltaId;link.toPort=0;}
-                    graph.links.push_back({centerId,0,pointDeltaId,1});
-                    graph.links.push_back({pointDeltaId,0,deltaId,0});
-                    additions.push_back(centerId);additions.push_back(pointDeltaId);
-                    found->parameters["legacy_center"]=1;
+                    const int centerId=nextNodeId(graph);graph.nodes.push_back(defaultNode(NodeKind::Center,centerId,x-256,y+128));
+                    graph.links.push_back({centerId,0,deltaId,2});
+                    additions.push_back(centerId);
                 }
-                const int fpsId=nextId();graph.nodes.push_back(defaultNode(NodeKind::CaptureFps,fpsId,x-256,y+256));
-                const int normalizeId=nextId();graph.nodes.push_back(defaultNode(NodeKind::NormalizeFps,normalizeId,x,y+192));
+                const int fpsId=nextNodeId(graph);graph.nodes.push_back(defaultNode(NodeKind::CaptureFps,fpsId,x-256,y+256));
+                const int normalizeId=nextNodeId(graph);graph.nodes.push_back(defaultNode(NodeKind::NormalizeFps,normalizeId,x,y+192));
                 for(auto& link:graph.links)if(link.fromNode==deltaId)link.fromNode=normalizeId;
                 graph.links.push_back({deltaId,0,normalizeId,0});graph.links.push_back({fpsId,0,normalizeId,1});
                 additions.push_back(fpsId);additions.push_back(normalizeId);
@@ -417,97 +418,7 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
             }
         }
     }
-    if(seedDefaults&&!legacy)
-    {
-        for(auto& graph:workspace.graphs)
-        {
-            std::vector<int> deltas;
-            for(const auto& node:graph.nodes)if(node.kind==NodeKind::MouseDelta)deltas.push_back(node.id);
-            for(int id:deltas)
-            {
-                auto source=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const Node& node){return node.id==id;});
-                if(source==graph.nodes.end())continue;
-                const Node old=*source;
-                Node replacement=defaultNode(NodeKind::SharedMouseDelta,old.id,old.x,old.y);
-                replacement.disabled=old.disabled;
-                replacement.collapsed=old.collapsed;
-                replacement.inputValues=old.inputValues;
-                replacement.parameters["legacy_center"]=parameter(old,"legacy_center");
-                replacement.parameters["legacy_fps"]=parameter(old,"legacy_fps");
-                for(const auto& spec:definition(NodeKind::SharedMouseDelta).parameters)
-                    replacement.parameters[spec.key]=parameter(old,spec.key);
-                replacement.textParameters["name"]=textParameter(old,"profile_name");
-                *source=std::move(replacement);
-            }
-        }
-        for(auto& graph:workspace.graphs)
-        {
-            if(graph.kind!=GraphKind::tracking)continue;
-            const bool hasShared=std::any_of(graph.nodes.begin(),graph.nodes.end(),[](const Node& node){return node.kind==NodeKind::SharedMouseDelta||node.kind==NodeKind::MouseDelta;});
-            if(hasShared)continue;
-            int id=1;for(const auto& node:graph.nodes)id=std::max(id,node.id+1);
-            if(graph.nodes.size()>=MaxNodes||graph.links.size()>=MaxLinks)continue;
-            Node shared=defaultNode(NodeKind::SharedMouseDelta,id,512,544);
-            shared.parameters["xy_ratio"]=config.xy_ratio;
-            shared.parameters["action_zone_width"]=config.action_zone_width;
-            shared.parameters["action_zone_height"]=config.action_zone_height;
-            shared.parameters["deceleration_radius_px"]=config.deceleration_radius_px;
-            shared.parameters["deceleration_curve"]=config.deceleration_curve;
-            shared.parameters["inner_deadzone_px"]=config.inner_deadzone_px;
-            shared.parameters["outer_deadzone_px"]=config.outer_deadzone_px;
-            shared.parameters["legacy_center"]=0;
-            shared.parameters["legacy_fps"]=0;
-            for(const auto& node:graph.nodes)if(node.kind==NodeKind::MouseProfile){shared.textParameters["name"]=textParameter(node,"profile_name");break;}
-            graph.nodes.push_back(std::move(shared));
-        }
-    }
-    if(legacy)
-    {
-        bool insertedProfile=false;
-        for(auto& graph:workspace.graphs)
-        {
-            if(std::any_of(graph.nodes.begin(),graph.nodes.end(),[](const Node& node){return node.kind==NodeKind::MouseProfile;}))continue;
-            if(graph.nodes.size()<MaxNodes)continue;
-            auto placeholder=std::find_if(graph.nodes.begin(),graph.nodes.end(),[](const Node& node){return node.kind==NodeKind::Boolean;});
-            if(placeholder==graph.nodes.end())continue;
-            Node profile=defaultNode(NodeKind::MouseProfile,placeholder->id,placeholder->x,placeholder->y);
-            const Config::GameProfile* legacyProfile=nullptr;
-            const auto active=config.game_profiles.find(config.active_game);
-            if(active!=config.game_profiles.end())legacyProfile=&active->second;
-            else
-            {
-                const auto unified=config.game_profiles.find("UNIFIED");
-                if(unified!=config.game_profiles.end())legacyProfile=&unified->second;
-            }
-            if(legacyProfile)
-            {
-                profile.parameters["sens"]=legacyProfile->sens;
-                profile.parameters["yaw"]=legacyProfile->yaw;
-                profile.parameters["pitch"]=legacyProfile->pitch;
-                profile.parameters["fov_scaled"]=legacyProfile->fovScaled;
-                profile.parameters["base_fov"]=legacyProfile->baseFOV;
-                profile.textParameters["profile_name"]=legacyProfile->name;
-            }
-            *placeholder=std::move(profile);
-            insertedProfile=true;
-        }
-        if(insertedProfile)
-        {
-            for(auto& graph:workspace.graphs)
-            {
-                for(auto& node:graph.nodes)if(node.kind==NodeKind::MouseDelta)
-                {
-                    const Node old=node;
-                    Node replacement=defaultNode(NodeKind::SharedMouseDelta,old.id,old.x,old.y);
-                    replacement.disabled=old.disabled;replacement.collapsed=old.collapsed;replacement.inputValues=old.inputValues;
-                    replacement.parameters["legacy_center"]=parameter(old,"legacy_center");replacement.parameters["legacy_fps"]=parameter(old,"legacy_fps");
-                    for(const auto& spec:definition(NodeKind::SharedMouseDelta).parameters)replacement.parameters[spec.key]=parameter(old,spec.key);
-                    replacement.textParameters["name"]=textParameter(old,"profile_name");node=std::move(replacement);
-                }
-            }
-        }
-        else shareMouseCalibration(workspace);
-    }
+    if(legacy) shareMouseCalibration(workspace);
     migrateWorkflowPages(workspace);
     workspace.sourceVersion = CurrentFormatVersion;
 }

@@ -1609,11 +1609,11 @@ bool shareMouseCalibration(Workspace& workspace)
             replacement.parameters["legacy_fps"]=parameter(old,"legacy_fps");
             for(const auto& spec:definition(K::SharedMouseDelta).parameters)
                 replacement.parameters[spec.key]=parameter(old,spec.key);
-            replacement.textParameters["name"]=textParameter(old,"profile_name");
             for(auto& link:graph.links)if(link.toNode==id&&link.toPort>=3)
             {
+                if(static_cast<std::size_t>(link.toPort)>=definition(K::MouseDelta).inputs.size())return false;
                 const auto* key=definition(K::MouseDelta).inputs[link.toPort].defaultParameter;
-                if(key)link.toPort=pin(K::SharedMouseDelta,key);
+                if(!key||(link.toPort=pin(K::SharedMouseDelta,key))<0)return false;
             }
             *source=std::move(replacement);
         }
