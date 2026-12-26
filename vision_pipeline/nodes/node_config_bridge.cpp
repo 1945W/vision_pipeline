@@ -383,7 +383,7 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
             {
                 auto found=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const Node& node){return node.id==deltaId;});
                 const bool needsCenter=std::none_of(graph.links.begin(),graph.links.end(),[&](const Link& link){return link.toNode==deltaId&&link.toPort==2;});
-                const bool enoughSpace=graph.nodes.size()+(needsCenter?3:2)<=MaxNodes&&graph.links.size()+(needsCenter?3:2)<=MaxLinks;
+                const bool enoughSpace=graph.nodes.size()+(needsCenter?4:2)<=MaxNodes&&graph.links.size()+(needsCenter?4:2)<=MaxLinks;
                 if (!enoughSpace)
                 {
                     found->parameters["legacy_center"]=needsCenter?1:0;
@@ -395,7 +395,12 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                 if(needsCenter)
                 {
                     const int centerId=nextId();graph.nodes.push_back(defaultNode(NodeKind::Center,centerId,x-256,y+128));
-                    graph.links.push_back({centerId,0,deltaId,2});additions.push_back(centerId);
+                    const int pointDeltaId=nextId();graph.nodes.push_back(defaultNode(NodeKind::PointDelta,pointDeltaId,x-128,y+128));
+                    for(auto& link:graph.links)if(link.toNode==deltaId&&link.toPort==0){link.toNode=pointDeltaId;link.toPort=0;}
+                    graph.links.push_back({centerId,0,pointDeltaId,1});
+                    graph.links.push_back({pointDeltaId,0,deltaId,0});
+                    additions.push_back(centerId);additions.push_back(pointDeltaId);
+                    found->parameters["legacy_center"]=1;
                 }
                 const int fpsId=nextId();graph.nodes.push_back(defaultNode(NodeKind::CaptureFps,fpsId,x-256,y+256));
                 const int normalizeId=nextId();graph.nodes.push_back(defaultNode(NodeKind::NormalizeFps,normalizeId,x,y+192));
@@ -412,7 +417,97 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
             }
         }
     }
-    if(legacy)shareMouseCalibration(workspace);
+    if(seedDefaults&&!legacy)
+    {
+        for(auto& graph:workspace.graphs)
+        {
+            std::vector<int> deltas;
+            for(const auto& node:graph.nodes)if(node.kind==NodeKind::MouseDelta)deltas.push_back(node.id);
+            for(int id:deltas)
+            {
+                auto source=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const Node& node){return node.id==id;});
+                if(source==graph.nodes.end())continue;
+                const Node old=*source;
+                Node replacement=defaultNode(NodeKind::SharedMouseDelta,old.id,old.x,old.y);
+                replacement.disabled=old.disabled;
+                replacement.collapsed=old.collapsed;
+                replacement.inputValues=old.inputValues;
+                replacement.parameters["legacy_center"]=parameter(old,"legacy_center");
+                replacement.parameters["legacy_fps"]=parameter(old,"legacy_fps");
+                for(const auto& spec:definition(NodeKind::SharedMouseDelta).parameters)
+                    replacement.parameters[spec.key]=parameter(old,spec.key);
+                replacement.textParameters["name"]=textParameter(old,"profile_name");
+                *source=std::move(replacement);
+            }
+        }
+        for(auto& graph:workspace.graphs)
+        {
+            if(graph.kind!=GraphKind::tracking)continue;
+            const bool hasShared=std::any_of(graph.nodes.begin(),graph.nodes.end(),[](const Node& node){return node.kind==NodeKind::SharedMouseDelta||node.kind==NodeKind::MouseDelta;});
+            if(hasShared)continue;
+            int id=1;for(const auto& node:graph.nodes)id=std::max(id,node.id+1);
+            if(graph.nodes.size()>=MaxNodes||graph.links.size()>=MaxLinks)continue;
+            Node shared=defaultNode(NodeKind::SharedMouseDelta,id,512,544);
+            shared.parameters["xy_ratio"]=config.xy_ratio;
+            shared.parameters["action_zone_width"]=config.action_zone_width;
+            shared.parameters["action_zone_height"]=config.action_zone_height;
+            shared.parameters["deceleration_radius_px"]=config.deceleration_radius_px;
+            shared.parameters["deceleration_curve"]=config.deceleration_curve;
+            shared.parameters["inner_deadzone_px"]=config.inner_deadzone_px;
+            shared.parameters["outer_deadzone_px"]=config.outer_deadzone_px;
+            shared.parameters["legacy_center"]=0;
+            shared.parameters["legacy_fps"]=0;
+            for(const auto& node:graph.nodes)if(node.kind==NodeKind::MouseProfile){shared.textParameters["name"]=textParameter(node,"profile_name");break;}
+            graph.nodes.push_back(std::move(shared));
+        }
+    }
+    if(legacy)
+    {
+        bool insertedProfile=false;
+        for(auto& graph:workspace.graphs)
+        {
+            if(std::any_of(graph.nodes.begin(),graph.nodes.end(),[](const Node& node){return node.kind==NodeKind::MouseProfile;}))continue;
+            if(graph.nodes.size()<MaxNodes)continue;
+            auto placeholder=std::find_if(graph.nodes.begin(),graph.nodes.end(),[](const Node& node){return node.kind==NodeKind::Boolean;});
+            if(placeholder==graph.nodes.end())continue;
+            Node profile=defaultNode(NodeKind::MouseProfile,placeholder->id,placeholder->x,placeholder->y);
+            const Config::GameProfile* legacyProfile=nullptr;
+            const auto active=config.game_profiles.find(config.active_game);
+            if(active!=config.game_profiles.end())legacyProfile=&active->second;
+            else
+            {
+                const auto unified=config.game_profiles.find("UNIFIED");
+                if(unified!=config.game_profiles.end())legacyProfile=&unified->second;
+            }
+            if(legacyProfile)
+            {
+                profile.parameters["sens"]=legacyProfile->sens;
+                profile.parameters["yaw"]=legacyProfile->yaw;
+                profile.parameters["pitch"]=legacyProfile->pitch;
+                profile.parameters["fov_scaled"]=legacyProfile->fovScaled;
+                profile.parameters["base_fov"]=legacyProfile->baseFOV;
+                profile.textParameters["profile_name"]=legacyProfile->name;
+            }
+            *placeholder=std::move(profile);
+            insertedProfile=true;
+        }
+        if(insertedProfile)
+        {
+            for(auto& graph:workspace.graphs)
+            {
+                for(auto& node:graph.nodes)if(node.kind==NodeKind::MouseDelta)
+                {
+                    const Node old=node;
+                    Node replacement=defaultNode(NodeKind::SharedMouseDelta,old.id,old.x,old.y);
+                    replacement.disabled=old.disabled;replacement.collapsed=old.collapsed;replacement.inputValues=old.inputValues;
+                    replacement.parameters["legacy_center"]=parameter(old,"legacy_center");replacement.parameters["legacy_fps"]=parameter(old,"legacy_fps");
+                    for(const auto& spec:definition(NodeKind::SharedMouseDelta).parameters)replacement.parameters[spec.key]=parameter(old,spec.key);
+                    replacement.textParameters["name"]=textParameter(old,"profile_name");node=std::move(replacement);
+                }
+            }
+        }
+        else shareMouseCalibration(workspace);
+    }
     migrateWorkflowPages(workspace);
     workspace.sourceVersion = CurrentFormatVersion;
 }

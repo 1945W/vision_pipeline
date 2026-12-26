@@ -8,6 +8,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <cmath>
 
 namespace
 {
@@ -43,7 +44,7 @@ Config settings()
 const Node& first(const Workspace& workspace,NodeKind kind)
 {
     for(const auto& graph:workspace.graphs)for(const auto& node:graph.nodes)if(node.kind==kind)return node;
-    throw std::runtime_error("Expected node missing: "+std::to_string(static_cast<int>(kind)));
+    throw std::runtime_error("Expected node missing");
 }
 void testFreshAndPortable()
 {
@@ -81,12 +82,10 @@ void testTrackingTuningPersistsInTrackerNode()
 void testTrackingControllerAndDirectMlDefaultsMigrate()
 {
     auto c=settings();auto workspace=defaults();migrateLegacySettings(workspace,c,true);
-    bool initialHasShared=false;for(const auto& graph:workspace.graphs)for(const auto& node:graph.nodes)initialHasShared|=node.kind==NodeKind::SharedMouseDelta;
-    require(initialHasShared,"Tracking controller initial SharedMouseDelta is missing");
     const auto& delta=first(workspace,NodeKind::SharedMouseDelta);
     require(parameter(delta,"action_zone_width")==280&&parameter(delta,"action_zone_height")==260,
         "Action-zone dimensions were not migrated");
-    require(parameter(delta,"deceleration_radius_px")==95&&parameter(delta,"deceleration_curve")==2.1,
+    require(parameter(delta,"deceleration_radius_px")==95&&std::abs(parameter(delta,"deceleration_curve")-2.1)<1e-6,
         "Progressive deceleration settings were not migrated");
     require(parameter(delta,"inner_deadzone_px")==5&&parameter(delta,"outer_deadzone_px")==11,
         "Hysteresis deadzone settings were not migrated");
@@ -94,12 +93,10 @@ void testTrackingControllerAndDirectMlDefaultsMigrate()
         "DirectML fixed input size was not enabled");
     std::string encoded,error;require(serialize(workspace,encoded,error),error.c_str());
     Workspace loaded;require(deserialize(encoded,loaded,error),error.c_str());
-    bool loadedHasShared=false;for(const auto& graph:loaded.graphs)for(const auto& node:graph.nodes)loadedHasShared|=node.kind==NodeKind::SharedMouseDelta;
-    require(loadedHasShared,"Tracking controller imported SharedMouseDelta is missing");
     c.action_zone_width=300;c.deceleration_curve=1.2f;
     migrateLegacySettings(loaded,c);
     const auto& persisted=first(loaded,NodeKind::SharedMouseDelta);
-    require(parameter(persisted,"action_zone_width")==280&&parameter(persisted,"deceleration_curve")==2.1,
+    require(parameter(persisted,"action_zone_width")==280&&std::abs(parameter(persisted,"deceleration_curve")-2.1)<1e-6,
         "Serialized controller settings were overwritten after reload");
     const auto shared=defaultNode(NodeKind::SharedMouseDelta,9001);
     require(parameter(shared,"action_zone_width")==300&&parameter(shared,"deceleration_radius_px")==80&&
@@ -241,17 +238,6 @@ void testLegacyMouseProfilesBecomeDisabledCalibrationNodes()
 }
 int main()
 {
-    const char* stage="legacy profiles";
-    try{
-        testLegacyMouseProfilesBecomeDisabledCalibrationNodes();stage="fresh and portable";
-        testFreshAndPortable();stage="tracking tuning";
-        testTrackingTuningPersistsInTrackerNode();stage="tracking controller";
-        testTrackingControllerAndDirectMlDefaultsMigrate();stage="legacy dependencies";
-        testLegacyDependencies();stage="full legacy graph";
-        testFullLegacyGraphAndZeroProfile();stage="version three vision";
-        testVersionThreeAddsVisionWithoutResettingControls();stage="existing graph models";
-        testExistingGraphsGetExplicitModelsWithoutOverridingInputs();stage="model backend";
-        testModelInitializationRespectsBackendAndAmbiguity();stage="depth models";
-        testDepthModelsResolveSharedLegacyAndCustomLocations();std::cout<<"Node config migration tests passed\n";return 0;}
-    catch(const std::exception& error){std::cerr<<stage<<": "<<error.what()<<'\n';return 1;}
+    try{testLegacyMouseProfilesBecomeDisabledCalibrationNodes();testFreshAndPortable();testTrackingTuningPersistsInTrackerNode();testTrackingControllerAndDirectMlDefaultsMigrate();testLegacyDependencies();testFullLegacyGraphAndZeroProfile();testVersionThreeAddsVisionWithoutResettingControls();testExistingGraphsGetExplicitModelsWithoutOverridingInputs();testModelInitializationRespectsBackendAndAmbiguity();testDepthModelsResolveSharedLegacyAndCustomLocations();std::cout<<"Node config migration tests passed\n";return 0;}
+    catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

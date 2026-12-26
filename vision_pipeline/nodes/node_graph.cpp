@@ -857,7 +857,7 @@ const std::vector<Definition>& definitions()
     defs[static_cast<size_t>(K::MouseProfile)].textParameters[0].label="Calibration label";
     defs[static_cast<size_t>(K::MouseProfile)].textParameters.push_back({"name","Shared name","mouse",128});
     defs[static_cast<size_t>(K::SharedMouseDelta)].parameters.assign(
-        delta.parameters.begin()+8,delta.parameters.end());
+        delta.parameters.begin()+7,delta.parameters.end());
     delta.title="Mouse delta (combined)";delta.category="Combined nodes";
     calibration.title="Local calibration (legacy)";calibration.category="Combined nodes";
     auto& Stabilization=defs[static_cast<size_t>(K::StabilizationProfileOutput)];
