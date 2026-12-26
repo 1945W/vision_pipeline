@@ -1145,6 +1145,7 @@ void selectionNodesUseTheirOwnFilteredStreams()
         for(const auto& entry:std::vector<std::pair<int,K>>{{1,K::Detections},{2,K::FilterClasses},{3,K::ObjectTracker},
             {4,K::Boolean},{5,K::ObjectObserved}}) graph.nodes.push_back(NodeGraph::defaultNode(entry.second,entry.first));
         graph.nodes[1].parameters["class_a"]=index;graph.nodes[1].parameters["class_b_enabled"]=0;
+        graph.nodes[2].parameters["confidence_threshold"]=0.15;
         graph.nodes[3].value=1;
         graph.links={{1,0,2,0},{2,0,3,0},{4,0,3,1},{3,0,5,0}};
         if(index==0)
