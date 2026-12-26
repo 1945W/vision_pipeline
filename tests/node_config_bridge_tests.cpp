@@ -237,6 +237,17 @@ void testLegacyMouseProfilesBecomeDisabledCalibrationNodes()
 }
 int main()
 {
-    try{testLegacyMouseProfilesBecomeDisabledCalibrationNodes();testFreshAndPortable();testTrackingTuningPersistsInTrackerNode();testTrackingControllerAndDirectMlDefaultsMigrate();testLegacyDependencies();testFullLegacyGraphAndZeroProfile();testVersionThreeAddsVisionWithoutResettingControls();testExistingGraphsGetExplicitModelsWithoutOverridingInputs();testModelInitializationRespectsBackendAndAmbiguity();testDepthModelsResolveSharedLegacyAndCustomLocations();std::cout<<"Node config migration tests passed\n";return 0;}
-    catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
+    const char* stage="legacy profiles";
+    try{
+        testLegacyMouseProfilesBecomeDisabledCalibrationNodes();stage="fresh and portable";
+        testFreshAndPortable();stage="tracking tuning";
+        testTrackingTuningPersistsInTrackerNode();stage="tracking controller";
+        testTrackingControllerAndDirectMlDefaultsMigrate();stage="legacy dependencies";
+        testLegacyDependencies();stage="full legacy graph";
+        testFullLegacyGraphAndZeroProfile();stage="version three vision";
+        testVersionThreeAddsVisionWithoutResettingControls();stage="existing graph models";
+        testExistingGraphsGetExplicitModelsWithoutOverridingInputs();stage="model backend";
+        testModelInitializationRespectsBackendAndAmbiguity();stage="depth models";
+        testDepthModelsResolveSharedLegacyAndCustomLocations();std::cout<<"Node config migration tests passed\n";return 0;}
+    catch(const std::exception& error){std::cerr<<stage<<": "<<error.what()<<'\n';return 1;}
 }
