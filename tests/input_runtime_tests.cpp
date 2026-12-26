@@ -157,6 +157,7 @@ struct MouseLoop
 void resetFixture()
 {
     {std::lock_guard<std::mutex> lock(NodeVision::drawingMutex);NodeVision::drawingCalls=0;NodeVision::testDrawing.reset();}
+    NodeGraph::service().setTelemetryEnabled(true);
     shouldExit = false;
     trackinging = true;
     graphtrackingActive = false;
