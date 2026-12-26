@@ -412,6 +412,40 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
             }
         }
     }
+    if(seedDefaults&&!legacy)
+    {
+        for(auto& graph:workspace.graphs)
+        {
+            for(auto& node:graph.nodes)
+            {
+                if(node.kind!=NodeKind::MouseDelta)continue;
+                const Node old=node;
+                Node replacement=defaultNode(NodeKind::SharedMouseDelta,old.id,old.x,old.y);
+                replacement.disabled=old.disabled;
+                replacement.collapsed=old.collapsed;
+                replacement.inputValues=old.inputValues;
+                replacement.parameters["legacy_center"]=parameter(old,"legacy_center");
+                replacement.parameters["legacy_fps"]=parameter(old,"legacy_fps");
+                for(const auto& spec:definition(NodeKind::SharedMouseDelta).parameters)
+                    replacement.parameters[spec.key]=parameter(old,spec.key);
+                replacement.textParameters["name"]=textParameter(old,"profile_name");
+                node=std::move(replacement);
+            }
+            for(auto& link:graph.links)
+            {
+                if(link.toPort<3)continue;
+                const auto& oldInputs=definition(NodeKind::MouseDelta).inputs;
+                if(static_cast<std::size_t>(link.toPort)>=oldInputs.size())continue;
+                const char* key=oldInputs[link.toPort].defaultParameter;
+                if(!key)continue;
+                link.toPort=-1;
+                const auto& sharedInputs=definition(NodeKind::SharedMouseDelta).inputs;
+                for(std::size_t pin=0;pin<sharedInputs.size();++pin)
+                    if(sharedInputs[pin].defaultParameter&&std::string(sharedInputs[pin].defaultParameter)==key)
+                    {link.toPort=static_cast<int>(pin);break;}
+            }
+        }
+    }
     if(legacy)shareMouseCalibration(workspace);
     migrateWorkflowPages(workspace);
     workspace.sourceVersion = CurrentFormatVersion;
