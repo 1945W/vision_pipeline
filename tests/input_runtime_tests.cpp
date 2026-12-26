@@ -420,6 +420,27 @@ void motionFeedbackUsesOnlyGraphCalibration()
     require(motion.first==8&&std::abs(motion.second-(6+5*calibration.y))<1e-9,"Motion feedback ignored graph calibration or read global tuning");
 }
 
+void nearestSelectionPreservesDetectionGeometry()
+{
+    ObjectSelectionSettings settings;
+    settings.filterClasses=false;
+    settings.preferHead=false;
+    const std::vector<cv::Rect> boxes{cv::Rect(140,120,40,80)};
+    for (const int classId : {0, 1})
+    {
+        for (const double anchor : {0.0, 0.35, 1.0})
+        {
+            settings.targetYAnchor=anchor;
+            const std::unique_ptr<vision_pipelineObject> selected(
+                sortObjects(boxes,{classId},320,320,false,settings));
+            require(selected&&selected->x==140&&selected->y==120&&
+                selected->w==40&&selected->h==80&&
+                selected->pivotX==160&&std::abs(selected->pivotY-(120+80*anchor))<1e-9,
+                "Nearest selection changed the detection box or lost its tracking anchor");
+        }
+    }
+}
+
 void autoTriggerHoldsThenReleasesWhenDisabled()
 {
     resetFixture();
@@ -1348,6 +1369,7 @@ int main()
         { "configuration profiles persist independently", configProfilesPersistIndependently },
         { "Profile 1 starts with baseline defaults", profileOneStartsWithBaselineDefaults },
         { "motion feedback uses graph calibration", motionFeedbackUsesOnlyGraphCalibration },
+        { "nearest selection preserves detection geometry", nearestSelectionPreservesDetectionGeometry },
         { "auto-Trigger hold and disable", autoTriggerHoldsThenReleasesWhenDisabled },
         { "loop exit releases button", loopExitReleasesButton },
         { "pause rejects late inference", pauseRejectsLateResultsAndReleasesButton },

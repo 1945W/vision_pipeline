@@ -52,7 +52,6 @@ vision_pipelineObject* sortObjects(
 
     double minDistance = std::numeric_limits<double>::max();
     int nearestIdx = -1;
-    int ObjectY = 0;
 
     if (!disablePrimaryTarget && settings.preferHead)
     {
@@ -70,7 +69,6 @@ vision_pipelineObject* sortObjects(
                 {
                     minDistance = distance;
                     nearestIdx = static_cast<int>(i);
-                    ObjectY = ObjectPoint.y;
                 }
             }
         }
@@ -96,7 +94,6 @@ vision_pipelineObject* sortObjects(
                 {
                     minDistance = distance;
                     nearestIdx = static_cast<int>(i);
-                    ObjectY = ObjectPoint.y;
                 }
             }
         }
@@ -107,26 +104,11 @@ vision_pipelineObject* sortObjects(
         return nullptr;
     }
 
-    int finalY = 0;
-    if (classes[nearestIdx] == classHead)
-    {
-        int headOffsetY = static_cast<int>(boxes[nearestIdx].height * targetYAnchor);
-        finalY = boxes[nearestIdx].y + headOffsetY - boxes[nearestIdx].height / 2;
-    }
-    else
-    {
-        finalY = ObjectY - boxes[nearestIdx].height / 2;
-    }
-
-    int finalX = boxes[nearestIdx].x;
-    int finalW = boxes[nearestIdx].width;
-    int finalH = boxes[nearestIdx].height;
-    int finalClass = classes[nearestIdx];
-
-    double pivotX = finalX + (finalW / 2.0);
-    double pivotY = finalY + (finalH / 2.0);
-
-    return new vision_pipelineObject(finalX, finalY, finalW, finalH, finalClass, pivotX, pivotY);
+    const auto& box = boxes[nearestIdx];
+    const double pivotX = box.x + box.width * 0.5;
+    const double pivotY = box.y + box.height * targetYAnchor;
+    return new vision_pipelineObject(box.x, box.y, box.width, box.height,
+        classes[nearestIdx], pivotX, pivotY);
 }
 
 float MultiObjectTracker::iou(const cv::Rect2f& a, const cv::Rect2f& b)
