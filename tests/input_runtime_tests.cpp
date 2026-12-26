@@ -302,6 +302,7 @@ void xyRatioScalesOnlyVerticalMovement()
     auto node=NodeGraph::defaultNode(NodeGraph::NodeKind::MouseDelta,1);
     node.parameters["fov_x"]=node.parameters["fov_y"]=90;
     node.parameters["sens"]=node.parameters["yaw"]=node.parameters["pitch"]=1;
+    node.parameters["deceleration_radius_px"]=0;
     const auto balanced=mouse->graphMouseDelta(160,240,1,{160,160},node);
     node.parameters["xy_ratio"]=0;
     const auto lower=mouse->graphMouseDelta(160,240,1,{160,160},node);
