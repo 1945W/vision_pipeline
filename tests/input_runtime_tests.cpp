@@ -908,11 +908,23 @@ void predictionNodesKeepIndependentState()
     interleaved->graphPredict(1, 100, 160, time,prediction,0.1,false);
     interleaved->graphPredict(2, 700, 160, time,prediction,0.1,false);
     isolated->graphPredict(1, 100, 160, time,prediction,0.1,false);
+    isolated->graphPredict(3, 100, 160, time,prediction,0.0,false);
     const auto actual = interleaved->graphPredict(1, 115, 160, time + 16ms,prediction,0.1,false);
     const auto expected = isolated->graphPredict(1, 115, 160, time + 16ms,prediction,0.1,false);
+    const auto unprojected = isolated->graphPredict(3, 115, 160, time + 16ms,prediction,0.0,false);
     require(std::abs(actual.first - expected.first) < 0.000001 &&
         std::abs(actual.second - expected.second) < 0.000001,
         "Prediction node filters must not consume another node's observations");
+    tracking::trackingKalman2D reference;
+    tracking::trackingKalmanSettings settings;
+    settings.warmup_frames=0;
+    reference.setSettings(settings);
+    reference.update(100,160,0.016,0.0);
+    const auto projection=reference.update(115,160,0.016,0.1);
+    require(projection.predicted_x>projection.estimate_x &&
+        std::abs(actual.first-projection.predicted_x)<0.000001 &&
+        std::abs(unprojected.first-projection.estimate_x)<0.000001,
+        "Configured lookahead must project motion when the optional prediction lead is zero");
 }
 
 void nodeProfilesIgnoreGlobalTuning()
@@ -1042,6 +1054,7 @@ void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
     for(const auto& entry:std::vector<std::pair<int,K>>{{1,K::Detections},{2,K::ObjectTracker},
         {3,K::Boolean},{4,K::ObjectObserved},{5,K::AutoTriggerOutput}})
         graph.nodes.push_back(NodeGraph::defaultNode(entry.second,entry.first));
+    graph.nodes[2].value=1;
     graph.nodes[1].parameters["tracking_smoothing"]=3.0;
     graph.nodes[1].parameters["target_deadzone"]=20.0;
     graph.links={{1,0,2,0},{3,0,2,1},{2,0,4,0},{4,0,5,0},{2,0,5,1}};
@@ -1051,11 +1064,20 @@ void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
     auto readPoint=[&](int boxX) {
         require(detectionBuffer.setForGeneration(detectionBuffer.currentGeneration(),
             {cv::Rect(boxX,140,20,40)},{0},{0.9f},Clock::now()),"Tracking test detection must publish");
-        for(int attempt=0;attempt<40;++attempt)
+        int version;
+        {std::lock_guard<std::mutex> lock(detectionBuffer.mutex);version=detectionBuffer.version;}
+        const auto deadline=Clock::now()+2s;
+        while(Clock::now()<deadline)
         {
-            for(const auto& sample:NodeGraph::service().telemetry().graphs[1])
-                if(sample.nodeId==2&&sample.value.valid&&sample.value.Object.valid&&sample.value.Object.fresh)
-                    return sample.value.Object.point;
+            const auto telemetry=NodeGraph::service().telemetry();
+            bool received=false;
+            for(const auto& sample:telemetry.graphs[1])
+                if(sample.nodeId==1&&sample.value.valid&&sample.value.detections&&
+                    sample.value.detections->version==version)received=true;
+            if(received)
+                for(const auto& sample:telemetry.graphs[1])
+                    if(sample.nodeId==2&&sample.value.valid&&sample.value.Object.valid&&sample.value.Object.observed)
+                        return sample.value.Object.point;
             std::this_thread::sleep_for(5ms);
         }
         throw std::runtime_error("Tracking test selection did not update");

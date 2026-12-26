@@ -106,7 +106,7 @@ See [FFmpeg sender examples](guides/udp-capture.md) and [Circle FOV setup](guide
 | `target_deadzone` | `0.0` | Suppress corrections within this many pixels of the capture center, clamped to `0..20`. |
 | `target_switch_delay_ms` | `150` | Delay before releasing a missing target or switching to a closer target, clamped to `0..5000`. |
 | `xy_ratio` | `50` | Vertical movement ratio relative to horizontal, clamped to `0..100` (`50` is balanced; endpoints are `0.2x` and `1.8x`). |
-| `prediction_lead` | `0` | Kalman velocity lead from disabled (`0`) to `0.15` seconds (`100`), smoothly attenuated near the center deadzone. |
+| `prediction_lead` | `0` | Optional Kalman velocity lead up to `0.15` seconds (`100`), smoothly attenuated near the center deadzone. At `0`, configured lookahead is used instead. |
 | `sticky_lock` | `30` | Confidence hysteresis for a locked track, clamped to `0..100`; `100` permits retention down to half the acquisition threshold. |
 | `snapRadius` | `1.5` | Close Object snap radius. |
 | `nearRadius` | `25.0` | Radius where near-Object behavior starts. |

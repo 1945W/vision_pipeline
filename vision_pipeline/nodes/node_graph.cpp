@@ -2735,7 +2735,7 @@ Actions Service::evaluateDomain(const Context& context,bool vision,bool configur
                 const double delay=parameter(settings,"kalman_compensate_detection_delay")!=0?
                     std::clamp(context.observationDelaySeconds,0.0,0.35):0.0;
                 const double extra=parameter(settings,"kalman_additional_prediction_ms")*0.001;
-                const double lookahead=lead>0?lead*0.0015:parameter(settings,"lookahead");
+                const double lookahead=lead>0?lead*0.0015:inputs[0].number;
                 out=number(std::clamp(lookahead+delay+extra,0.0,1.5));
                 break;
             }
