@@ -81,6 +81,8 @@ void testTrackingTuningPersistsInTrackerNode()
 void testTrackingControllerAndDirectMlDefaultsMigrate()
 {
     auto c=settings();auto workspace=defaults();migrateLegacySettings(workspace,c,true);
+    bool initialHasShared=false;for(const auto& graph:workspace.graphs)for(const auto& node:graph.nodes)initialHasShared|=node.kind==NodeKind::SharedMouseDelta;
+    require(initialHasShared,"Tracking controller initial SharedMouseDelta is missing");
     const auto& delta=first(workspace,NodeKind::SharedMouseDelta);
     require(parameter(delta,"action_zone_width")==280&&parameter(delta,"action_zone_height")==260,
         "Action-zone dimensions were not migrated");
@@ -92,6 +94,8 @@ void testTrackingControllerAndDirectMlDefaultsMigrate()
         "DirectML fixed input size was not enabled");
     std::string encoded,error;require(serialize(workspace,encoded,error),error.c_str());
     Workspace loaded;require(deserialize(encoded,loaded,error),error.c_str());
+    bool loadedHasShared=false;for(const auto& graph:loaded.graphs)for(const auto& node:graph.nodes)loadedHasShared|=node.kind==NodeKind::SharedMouseDelta;
+    require(loadedHasShared,"Tracking controller imported SharedMouseDelta is missing");
     c.action_zone_width=300;c.deceleration_curve=1.2f;
     migrateLegacySettings(loaded,c);
     const auto& persisted=first(loaded,NodeKind::SharedMouseDelta);
