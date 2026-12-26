@@ -281,6 +281,7 @@ void splitMouseConversionMatchesCombined()
         auto node=NodeGraph::defaultNode(NodeGraph::NodeKind::MouseDelta,1);
         node.parameters["fov_x"]=110;node.parameters["fov_y"]=75;node.parameters["sens"]=sensitivity;
         node.parameters["yaw"]=0.031;node.parameters["pitch"]=0.027;node.parameters["fov_scaled"]=scaled;node.parameters["base_fov"]=100;node.parameters["legacy_fps"]=1;
+        node.parameters["deceleration_radius_px"]=0;
         mouse->setCaptureResolution(size);captureFps=fps;
         const NodeGraph::Point center{size*0.5,size*0.5},point{center.x+0.173*size,center.y-0.119*size};
         const auto original=mouse->graphMouseDelta(point.x,point.y,speed,center,node);

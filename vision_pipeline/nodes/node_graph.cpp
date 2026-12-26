@@ -1028,7 +1028,7 @@ Movement pixelsToCounts(Point delta,const CalibrationData& calibration)
         calibration.verticalSensitivityRatio;
     result.preciseCounts={x,y};result.hasPreciseCounts=true;result.pixelScaleX=calibration.pixelsPerCount.x;result.pixelScaleY=calibration.pixelsPerCount.y;
     if(!std::isfinite(x)||!std::isfinite(y))return result;
-    const int dx=static_cast<int>(std::clamp(x,-32767.0,32767.0)),dy=static_cast<int>(std::clamp(y,-32767.0,32767.0));
+    const int dx=static_cast<int>(std::lround(std::clamp(x,-32767.0,32767.0))),dy=static_cast<int>(std::lround(std::clamp(y,-32767.0,32767.0)));
     if(dx||dy)result.steps.push_back({dx,dy});return result;
 }
 Movement applyMouseSpeed(const Movement& input,double speed)
@@ -1038,7 +1038,7 @@ Movement applyMouseSpeed(const Movement& input,double speed)
     {
         const double x=input.preciseCounts.x*speed,y=input.preciseCounts.y*speed;result.preciseCounts={x,y};result.hasPreciseCounts=true;
         if(!std::isfinite(x)||!std::isfinite(y))return result;
-        const int dx=static_cast<int>(std::clamp(x,-32767.0,32767.0)),dy=static_cast<int>(std::clamp(y,-32767.0,32767.0));
+        const int dx=static_cast<int>(std::lround(std::clamp(x,-32767.0,32767.0))),dy=static_cast<int>(std::lround(std::clamp(y,-32767.0,32767.0)));
         if(dx||dy)result.steps.push_back({dx,dy});
     }
     else for(const auto& step:input.steps)
@@ -1601,60 +1601,21 @@ bool shareMouseCalibration(Workspace& workspace)
         for(int id:deltas)
         {
             auto source=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const Node& node){return node.id==id;});const Node old=*source;
-            bool fps=parameter(old,"legacy_fps")!=0;
-            for(const auto& link:graph.links)fps|=link.toNode==id&&link.toPort==pin(K::MouseDelta,"legacy_fps");
-            const std::size_t added=fps?5:3;
-            if(old.bypassed||graph.nodes.size()+added>MaxNodes||graph.links.size()+added>MaxLinks)
+            auto replacement=defaultNode(K::SharedMouseDelta,id,old.x,old.y);
+            replacement.disabled=old.disabled;
+            replacement.collapsed=old.collapsed;
+            replacement.inputValues=old.inputValues;
+            replacement.parameters["legacy_center"]=parameter(old,"legacy_center");
+            replacement.parameters["legacy_fps"]=parameter(old,"legacy_fps");
+            for(const auto& spec:definition(K::SharedMouseDelta).parameters)
+                replacement.parameters[spec.key]=parameter(old,spec.key);
+            replacement.textParameters["name"]=textParameter(old,"profile_name");
+            for(auto& link:graph.links)if(link.toNode==id&&link.toPort>=3)
             {
-                auto replacement=defaultNode(K::SharedMouseDelta,id,old.x,old.y);replacement.disabled=old.disabled;replacement.collapsed=old.collapsed;
-                replacement.parameters["legacy_center"]=parameter(old,"legacy_center");replacement.parameters["legacy_fps"]=parameter(old,"legacy_fps");replacement.inputValues=old.inputValues;
-                for(auto& link:graph.links)if(link.toNode==id&&link.toPort>=3)
-                {const auto* key=definition(K::MouseDelta).inputs[link.toPort].defaultParameter;link.toPort=pin(K::SharedMouseDelta,key);}
-                *source=std::move(replacement);continue;
+                const auto* key=definition(K::MouseDelta).inputs[link.toPort].defaultParameter;
+                if(key)link.toPort=pin(K::SharedMouseDelta,key);
             }
-            const int delta=nextId();graph.nodes.push_back(defaultNode(K::PointDelta,delta));
-            const int convert=nextId();graph.nodes.push_back(defaultNode(K::PixelsToCounts,convert));
-            const int shared=nextId();graph.nodes.push_back(defaultNode(K::SharedCalibration,shared));
-            for(auto& node:graph.nodes)if(node.id==delta)node.parameters["implicit_center"]=parameter(old,"legacy_center");
-            int normalize=0,frameRate=0;
-            if(fps)
-            {
-                normalize=nextId();graph.nodes.push_back(defaultNode(K::NormalizeFps,normalize));
-                frameRate=nextId();graph.nodes.push_back(defaultNode(K::CaptureFps,frameRate));
-                for(auto& node:graph.nodes)if(node.id==normalize){node.parameters["enabled"]=parameter(old,"legacy_fps");node.parameters["preserve_fraction"]=1;}
-                for(auto& link:graph.links)if(link.fromNode==id)link.fromNode=normalize;
-            }
-            for(auto& link:graph.links)if(link.toNode==id)
-            {
-                if(link.toPort==0){link.toNode=delta;link.toPort=0;}
-                else if(link.toPort==2){link.toNode=delta;link.toPort=1;}
-                else if(link.toPort>=3)
-                {
-                    const auto* key=definition(K::MouseDelta).inputs[link.toPort].defaultParameter;
-                    if(std::strcmp(key,"legacy_center")==0){link.toNode=delta;link.toPort=pin(K::PointDelta,"implicit_center");}
-                    else{link.toNode=normalize;link.toPort=pin(K::NormalizeFps,"enabled");}
-                }
-            }
-            auto replacement=defaultNode(K::ApplyMouseSpeed,id,old.x,old.y);replacement.disabled=old.disabled;replacement.collapsed=old.collapsed;
-            replacement.inputValues[1]=old.inputValues.count(1)?old.inputValues.at(1):0;
-            for(auto& node:graph.nodes)if(node.id==id)node=std::move(replacement);
-            graph.links.insert(graph.links.end(),{{delta,0,convert,0},{shared,0,convert,1},{convert,0,id,0}});
-            if(fps)graph.links.insert(graph.links.end(),{{id,0,normalize,0},{frameRate,0,normalize,1}});
-            for(auto& group:graph.groups)if(std::find(group.nodes.begin(),group.nodes.end(),id)!=group.nodes.end())
-            {group.nodes.insert(group.nodes.end(),{delta,convert,shared});if(fps)group.nodes.insert(group.nodes.end(),{normalize,frameRate});}
-            if(graph.kind==GraphKind::tracking)
-            {
-                auto stage=std::find_if(graph.groups.begin(),graph.groups.end(),[](const Group& group){return group.title=="06 Speed and mouse output";});
-                if(stage!=graph.groups.end())
-                {
-                    std::vector<int> geometry{delta,convert,shared};
-                    for(int member:stage->nodes)for(const auto& node:graph.nodes)if(node.id==member&&(node.kind==K::Center||node.kind==K::ReroutePoint))geometry.push_back(member);
-                    for(int member:geometry)stage->nodes.erase(std::remove(stage->nodes.begin(),stage->nodes.end(),member),stage->nodes.end());
-                    stage->title="07 Speed, FPS and mouse output";
-                    int groupId=1;for(const auto& group:graph.groups)groupId=std::max(groupId,group.id+1);
-                    graph.groups.push_back({groupId,"06 Point to device counts",0,0,0,0,0x40ff93adu,std::move(geometry)});
-                }
-            }
+            *source=std::move(replacement);
         }
         for(int id:scales)
         {
