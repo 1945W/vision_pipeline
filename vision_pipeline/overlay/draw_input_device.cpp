@@ -116,21 +116,6 @@ void drawEsp32Settings()
         config.esp32_com_port = ports[portIndex];
         changed = true;
     }
-    std::vector<int> baudValues = { 115200, 230400, 460800, 921600, 1000000, 2000000 };
-    if (std::find(baudValues.begin(), baudValues.end(), config.esp32_baud_rate) == baudValues.end())
-        baudValues.push_back(config.esp32_baud_rate);
-    std::vector<std::string> baudText;
-    for (int baud : baudValues)
-        baudText.push_back(std::to_string(baud));
-    std::vector<const char*> baudLabels;
-    for (const auto& text : baudText)
-        baudLabels.push_back(text.c_str());
-    int baudIndex = static_cast<int>(std::find(baudValues.begin(), baudValues.end(), config.esp32_baud_rate) - baudValues.begin());
-    if (OverlayUI::ComboRow(tr("ESP32 baud rate", "Скорость ESP32"), &baudIndex, baudLabels.data(), static_cast<int>(baudLabels.size())))
-    {
-        config.esp32_baud_rate = baudValues[baudIndex];
-        changed = true;
-    }
     const char* modes[] = { tr("Gamepad", "Геймпад"), tr("Mouse", "Мышь") };
     int mode = config.esp32_mouse_mode ? 1 : 0;
     if (OverlayUI::ComboRow(tr("Output mode", "Режим вывода"), &mode, modes, IM_ARRAYSIZE(modes)))

@@ -33,8 +33,9 @@ power depend on the carrier/shield; verify those pins and the library's ESP32
 board definitions for your hardware. Some shield/library combinations may
 need pin-definition adjustments to work on an ESP32-S3. Native USB VID/PID
 descriptors are left at the Arduino-ESP32 core defaults (they are not set by
-this sketch and can vary by core/board configuration), so PC-side Auto
-discovery should not depend on a firmware-specific VID/PID.
+this sketch and can vary by core/board configuration). The PC backend's Auto
+discovery only considers Espressif VID `303A` with PID `0002` or `1001`.
+Select the COM port manually if your board uses other descriptors.
 
 ## Upload and connect
 
