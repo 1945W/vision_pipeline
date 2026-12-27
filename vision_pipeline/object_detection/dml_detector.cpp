@@ -672,9 +672,9 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
             return empty;
         }
 
-        float* heatData = (*outputTensors)[heatIdx].GetTensorMutableData<float>();
-        float* boxData = (*outputTensors)[boxIdx].GetTensorMutableData<float>();
-        float* offsetData = (*outputTensors)[offsetIdx].GetTensorMutableData<float>();
+        const float* heatData = (*outputTensors)[heatIdx].GetTensorData<float>();
+        const float* boxData = (*outputTensors)[boxIdx].GetTensorData<float>();
+        const float* offsetData = (*outputTensors)[offsetIdx].GetTensorData<float>();
         std::vector<int64_t> dynamicHeatShape;
         std::vector<int64_t> dynamicBoxShape;
         std::vector<int64_t> dynamicOffsetShape;
@@ -739,7 +739,7 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
         return batchDetections;
     }
 
-    float* outData = outputTensors->front().GetTensorMutableData<float>();
+    const float* outData = outputTensors->front().GetTensorData<float>();
     Ort::TensorTypeAndShapeInfo outInfo = outputTensors->front().GetTensorTypeAndShapeInfo();
     std::vector<int64_t> dynamicOutputShape;
     const std::vector<int64_t>* outShape = &output_shapes.front();
