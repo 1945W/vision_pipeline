@@ -965,7 +965,7 @@ void testAllyPanelSettingsApplyToActiveWorkflows()
     editor.draft=workspace;
     editor.observedRevision=service().revision();
 
-    Config settings;
+    Config settings{};
     settings.auto_tracking=false;
     settings.fovX=83;
     settings.fovY=61;
@@ -974,10 +974,15 @@ void testAllyPanelSettingsApplyToActiveWorkflows()
     settings.predictionInterval=0.35f;
     settings.body_y_offset=0.22f;
     settings.head_y_offset=0.08f;
+    settings.target_y_anchor=0.42f;
+    settings.target_stickiness=75.0f;
+    settings.action_zone_width=240;
+    settings.action_zone_height=220;
     settings.capture_method="virtual_camera";
     settings.virtual_camera_name="NVision 2.0";
     settings.capture_fps=120;
     settings.ai_model="ally.onnx";
+    settings.backend="CPU";
 
     require(NodeEditor_ApplyAllyPanelSettings(settings,7,9,1,error),error.c_str());
     const auto applied=service().workspace();
@@ -985,7 +990,11 @@ void testAllyPanelSettingsApplyToActiveWorkflows()
     require(parameter(*findNode(tracking,1),"enabled")==0&&
         parameter(*findNode(tracking,2),"class_player")==7&&
         parameter(*findNode(tracking,2),"class_head")==9&&
-        parameter(*findNode(tracking,2),"disable_PrimaryTarget")==1,
+        parameter(*findNode(tracking,2),"disable_PrimaryTarget")==1&&
+        std::abs(parameter(*findNode(tracking,2),"target_y_anchor")-0.42)<1e-5&&
+        parameter(*findNode(tracking,2),"target_stickiness")==75&&
+        parameter(*findNode(tracking,2),"action_zone_width")==240&&
+        parameter(*findNode(tracking,2),"action_zone_height")==220,
         "tracking toggle and body-only class selection were not applied");
     require(std::abs(parameter(*findNode(tracking,3),"lookahead")-0.35)<1e-5&&
         std::abs(parameter(*findNode(tracking,4),"min_speed")-0.4)<1e-5&&
@@ -1000,7 +1009,8 @@ void testAllyPanelSettingsApplyToActiveWorkflows()
     require(textParameter(*findNode(applied.graphs[3],1),"capture_method")=="virtual_camera"&&
         textParameter(*findNode(applied.graphs[3],1),"virtual_camera_name")=="NVision 2.0"&&
         parameter(*findNode(applied.graphs[3],1),"capture_fps")==120&&
-        textParameter(*findNode(applied.graphs[3],2),"model_path")=="ally.onnx",
+        textParameter(*findNode(applied.graphs[3],2),"model_path")=="ally.onnx"&&
+        textParameter(*findNode(applied.graphs[3],2),"backend")=="CPU",
         "Capture or model selection was not published to the Vision workflow");
 
     const auto revision=service().revision();

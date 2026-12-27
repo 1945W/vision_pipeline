@@ -20,6 +20,9 @@ extern int g_trackerLockedId;
 extern std::atomic<double> g_inferenceFps;
 extern std::atomic<double> g_endToEndLatencyMs;
 extern std::atomic<double> g_captureStageMs;
+extern std::atomic<double> g_preprocessStageMs;
+extern std::atomic<double> g_inferenceStageMs;
+extern std::atomic<double> g_postprocessStageMs;
 extern std::atomic<double> g_trackingStageMs;
 extern std::atomic<int> g_trackingTelemetryState;
 

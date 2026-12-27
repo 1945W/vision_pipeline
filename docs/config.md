@@ -125,9 +125,9 @@ See [FFmpeg sender examples](guides/udp-capture.md) and [Circle FOV setup](guide
 | `easynoStabilizationstrength` | `0.0` | Stabilization compensation strength. |
 | `input_method` | `WIN32` | Output/control method. See below. |
 
-The settings overlay can save and load three tuning profiles. Each profile stores a full configuration in `profile_1.ini`, `profile_2.ini`, or `profile_3.ini` beside `config.ini`; use the Profile buttons or `F5`, `F6`, and `F7` to switch profiles. The dashboard search field (also focused with `Ctrl+K`) filters its settings cards. The telemetry line reports capture/inference FPS, input method, end-to-end latency, and the current target-lock state; the latency card shows capture, preprocess, inference, postprocess, tracking-graph, and total timings.
+The settings overlay can save and load three tuning profiles. Each profile stores a full configuration in `profile_1.ini`, `profile_2.ini`, or `profile_3.ini` beside `config.ini`; use the Profile buttons or `F5`, `F6`, and `F7` to switch profiles. The sidebar separates tracking, model, capture, visuals, input, graph, and application settings. The search field (also focused with `Ctrl+K`) filters settings cards. The Capture page shows capture, preprocess, inference, postprocess, tracking-graph, and total timings.
 
-`fixed_input_size` defaults to `true` for DML/DirectML model inference. The selected model, action-zone controls, and fixed-input choice are persisted with the configuration/profile. Config writes use a temporary file followed by an atomic replacement.
+`fixed_input_size` defaults to `true` for DML/DirectML model inference. The selected model, action-zone controls, and fixed-input choice are persisted with the configuration/profile. The model picker accepts an ONNX file outside the `models` directory. Config writes use a temporary file followed by an atomic replacement. Save Config creates `config.bak` from the previous valid configuration; Restore Backup reloads it and applies the quick settings to active graphs. The pre-edit checkpoint is kept in memory across autosaves, so it does not survive an application restart until Save Config is used.
 
 ## Input Method
 

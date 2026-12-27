@@ -1,0 +1,203 @@
+#pragma once
+
+#include "config.h"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+
+inline void configBackupAndRestore()
+{
+    namespace fs = std::filesystem;
+    const auto directory = fs::path("config_backup_test_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directory(directory);
+    struct Cleanup
+    {
+        fs::path path;
+        ~Cleanup() { std::error_code error; fs::remove_all(path, error); }
+    } cleanup{directory};
+    auto check = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    auto read = [](const fs::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    const auto path = directory / "custom.ini";
+    const auto backup = directory / "custom.bak";
+    Config settings{};
+    check(settings.loadConfig(path.string()), "Could not create initial config");
+    const auto original = read(path);
+    const auto fresh = directory / "fresh.ini";
+    check(settings.saveConfigWithBackup(fresh.string()) && !fs::exists(directory / "fresh.bak"),
+        "First save unexpectedly created a backup");
+    settings.capture_fps = 47;
+    check(settings.saveConfigWithBackup(), "Explicit save failed");
+    check(read(backup) == original, "Backup did not contain previous config");
+    settings.capture_fps = 65;
+    check(settings.saveConfig(), "Autosave failed");
+    check(read(backup) == original, "Autosave changed backup");
+    check(settings.restoreConfigBackup(), "Restore failed");
+    check(read(path) == original && settings.capture_fps == 120, "Restore did not restore disk and memory");
+    check(read(backup) == original, "Restore changed backup");
+    settings.capture_fps = 77;
+    check(settings.saveConfig() && read(path) != original, "Restore lost the active config path");
+
+    fs::remove(path);
+    fs::create_directory(path);
+    check(!settings.restoreConfigBackup() && settings.capture_fps == 77 && fs::is_directory(path),
+        "Failed restore changed memory or destination");
+    fs::remove(path);
+    check(settings.saveConfig(), "Could not recreate config after failed restore");
+    fs::remove(backup);
+    const auto before = read(path);
+    check(!settings.restoreConfigBackup() && settings.capture_fps == 77 && read(path) == before,
+        "Missing backup changed config");
+    check(!fs::exists(backup), "Missing backup was created");
+    { std::ofstream file(backup); file << "capture_fps = 55\nthis is not an ini setting\n"; }
+    check(!settings.restoreConfigBackup() && settings.capture_fps == 77 && read(path) == before,
+        "Malformed backup changed config");
+    { std::ofstream file(backup); file << "capture_fps = not-a-number\n"; }
+    check(!settings.restoreConfigBackup() && settings.capture_fps == 77 && read(path) == before,
+        "Invalid backup value changed config");
+    { std::ofstream file(path); file << "not a config line\n"; }
+    const auto malformedBackup = read(backup);
+    check(!settings.saveConfigWithBackup() && read(backup) == malformedBackup,
+        "Invalid existing config overwrote backup");
+    fs::remove(backup);
+    fs::create_directory(backup);
+    { std::ofstream file(path, std::ios::binary); file << original; }
+    check(read(path) == original, "Could not restore original config for backup failure test");
+    check(!settings.saveConfigWithBackup() && read(path) == original,
+        "Backup write failure changed config");
+}
+
+inline void configBackendPersists()
+{
+    namespace fs = std::filesystem;
+    const auto directory = fs::path("config_backend_test_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directory(directory);
+    struct Cleanup
+    {
+        fs::path path;
+        ~Cleanup() { std::error_code error; fs::remove_all(path, error); }
+    } cleanup{directory};
+    auto check = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    const auto path = directory / "config.ini";
+    Config settings{};
+    check(settings.loadConfig(path.string()), "Could not create backend test config");
+#ifdef USE_CUDA
+    settings.backend = "CPU";
+    check(settings.saveConfig() && settings.loadConfig(path.string()) && settings.backend == "TRT",
+        "CUDA config did not retain the TRT backend");
+#else
+    settings.backend = "CPU";
+    check(settings.saveConfig() && settings.loadConfig(path.string()) && settings.backend == "CPU",
+        "CPU backend did not survive a config reload");
+    settings.backend = "DML";
+    check(settings.saveConfig() && settings.loadConfig(path.string()) && settings.backend == "DML",
+        "DML backend did not survive a config reload");
+    { std::ofstream file(path); file << "backend = invalid\n"; }
+    check(settings.loadConfig(path.string()) && settings.backend == "DML",
+        "Invalid backend did not fall back to DML");
+    { std::ofstream file(path); file << "capture_fps = 60\n"; }
+    check(settings.loadConfig(path.string()) && settings.backend == "DML",
+        "Missing backend did not fall back to DML");
+#endif
+}
+
+inline void configBaselineSurvivesAutosaves()
+{
+    namespace fs = std::filesystem;
+    const auto directory = fs::path("config_baseline_test_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directory(directory);
+    struct Cleanup
+    {
+        fs::path path;
+        ~Cleanup() { std::error_code error; fs::remove_all(path, error); }
+    } cleanup{directory};
+    auto check = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    auto read = [](const fs::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    const auto path = directory / "config.ini";
+    const auto backup = directory / "config.bak";
+    Config settings{};
+    check(settings.loadConfig(path.string()), "Could not create baseline test config");
+    const auto original = read(path);
+    { std::ofstream file(backup); file << "old backup"; }
+    Config::SaveBaseline baseline;
+    check(settings.captureSaveBaseline(baseline), "Could not capture pre-edit baseline");
+    settings.capture_fps = 40;
+    check(settings.saveConfigWithBaseline(baseline), "First autosave failed");
+    settings.capture_fps = 50;
+    check(settings.saveConfigWithBaseline(baseline), "Second autosave failed");
+    check(read(backup) == "old backup", "Autosave replaced backup");
+    check(!settings.saveConfigWithBaseline(baseline, (directory / "other.ini").string()),
+        "Baseline accepted a different config path");
+    fs::remove(backup);
+    fs::create_directory(backup);
+    check(!settings.saveConfigWithBackup(baseline), "Explicit save ignored backup failure");
+    fs::remove(backup);
+    check(settings.saveConfigWithBackup(baseline), "Explicit save with baseline failed");
+    check(read(backup) == original, "Explicit save did not back up the pre-autosave state");
+    check(settings.restoreConfigBackup() && settings.capture_fps == 120 && read(path) == original,
+        "Rollback did not restore the pre-autosave state");
+
+    fs::remove(path);
+    { std::ofstream file(backup); file << "old backup"; }
+    Config::SaveBaseline missing;
+    check(settings.captureSaveBaseline(missing), "Could not capture a missing baseline");
+    check(settings.saveConfigWithBaseline(missing), "Autosave of new config failed");
+    check(settings.saveConfigWithBackup(missing) && read(backup) == "old backup",
+        "First explicit save replaced an unrelated backup");
+}
+
+inline void configFailedSavePreservesBackup()
+{
+    namespace fs = std::filesystem;
+    const auto directory = fs::path("config_transaction_test_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directory(directory);
+    struct Cleanup
+    {
+        fs::path path;
+        ~Cleanup() { std::error_code error; fs::remove_all(path, error); }
+    } cleanup{directory};
+    auto check = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    auto read = [](const fs::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    const auto path = directory / "config.ini";
+    const auto backup = directory / "config.bak";
+    Config settings{};
+    check(settings.loadConfig(path.string()), "Could not create transaction test config");
+    Config::SaveBaseline baseline;
+    check(settings.captureSaveBaseline(baseline), "Could not capture transaction baseline");
+    { std::ofstream file(backup); file << "previous checkpoint"; }
+    fs::remove(path);
+    fs::create_directory(path);
+    settings.capture_fps = 33;
+    check(!settings.saveConfigWithBackup(baseline), "Save unexpectedly replaced a directory");
+    check(read(backup) == "previous checkpoint", "Failed save destroyed the previous checkpoint");
+    fs::remove(backup);
+    check(!settings.saveConfigWithBackup(baseline) && !fs::exists(backup),
+        "Failed save left a backup where none existed");
+    fs::remove(path);
+    check(settings.saveConfigWithBackup(baseline), "Could not retry after failed save");
+    check(settings.restoreConfigBackup() && settings.capture_fps == 120,
+        "Retry did not preserve the captured baseline");
+}

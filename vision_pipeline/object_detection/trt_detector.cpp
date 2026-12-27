@@ -34,6 +34,7 @@
 #include "capture.h"
 #include "nodes/vision_runtime.h"
 #include "runtime/input_state.h"
+#include "runtime/thread_loops.h"
 
 int model_quant;
 std::vector<float> outputData;
@@ -669,6 +670,9 @@ void TrtDetector::inferenceThread()
                 static_cast<double>(detection.box.width),static_cast<double>(detection.box.height),detection.classId,detection.confidence});
             lastPreprocessTime=slot.detector->lastPreprocessTime;lastInferenceTime=slot.detector->lastInferenceTime;
             lastCopyTime=slot.detector->lastCopyTime;lastPostprocessTime=slot.detector->lastPostprocessTime;lastNmsTime=slot.detector->lastNmsTime;
+            g_preprocessStageMs.store(lastPreprocessTime.count());
+            g_inferenceStageMs.store(lastInferenceTime.count());
+            g_postprocessStageMs.store(lastPostprocessTime.count());
             slot.error.clear();NodeVision::reportError(nodeKey,"");return result;
         }
         catch(const std::exception& error)

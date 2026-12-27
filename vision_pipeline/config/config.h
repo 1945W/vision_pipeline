@@ -270,6 +270,20 @@ public:
 
     bool loadConfig(const std::string& filename = "config.ini");
     bool saveConfig(const std::string& filename = "config.ini");
+    // Callers must synchronize access to this Config, including runtime readers.
+    struct SaveBaseline
+    {
+    private:
+        friend class Config;
+        std::string target;
+        std::string contents;
+        bool existed = false;
+    };
+    bool captureSaveBaseline(SaveBaseline& baseline, const std::string& filename = "config.ini") const;
+    bool saveConfigWithBaseline(const SaveBaseline& baseline, const std::string& filename = "config.ini");
+    bool saveConfigWithBackup(const SaveBaseline& baseline, const std::string& filename = "config.ini");
+    bool saveConfigWithBackup(const std::string& filename = "config.ini");
+    bool restoreConfigBackup(const std::string& filename = "config.ini");
     bool reloadApplicationSettings(const std::string& filename = "config.ini");
     bool loadProfile(int profile);
     bool saveProfile(int profile) const;
@@ -277,6 +291,7 @@ public:
 
     std::string joinStrings(const std::vector<std::string>& vec, const std::string& delimiter = ",");
 private:
+    bool loadConfigInternal(const std::string& filename, bool strict);
     std::vector<std::string> splitString(const std::string& str, char delimiter = ',');
     std::string config_path;
 };

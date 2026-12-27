@@ -71,6 +71,20 @@ void testMcpApplicationSettings()
     const auto call=[](const JsonObject& command){return JsonObject::Parse(winrt::to_hstring(NodeEditor_McpCall(encode(command))));};
     JsonObject read;put(read,L"op","application");const auto original=call(read);
     require(original.GetNamedBoolean(L"ok")&&original.GetNamedArray(L"fields").Size()>=40,"MCP global settings discovery is incomplete");
+    bool captureTab=false,settingsTab=false,scaleRange=false;
+    for(const auto& item:original.GetNamedArray(L"tabs"))
+    {
+        captureTab|=item.GetString()==L"capture";
+        settingsTab|=item.GetString()==L"settings";
+    }
+    for(const auto& item:original.GetNamedArray(L"fields"))
+    {
+        const auto field=item.GetObject();
+        if(text(field,L"key")=="overlay_ui_scale")
+            scaleRange=std::abs(field.GetNamedNumber(L"minimum")-0.8)<1e-6&&
+                std::abs(field.GetNamedNumber(L"maximum")-1.5)<1e-6;
+    }
+    require(captureTab&&settingsTab&&scaleRange,"MCP sidebar or UI scale discovery is incomplete");
     const auto execution=service().revision();const auto undoCount=editor.undo.size();const auto notifications=testApplicationNotifications;
     JsonObject change,settings;put(change,L"op","application_edit");put(change,L"expected_settings_version",text(original,L"settings_version"));
     put(settings,L"overlay_ui_scale",1.2);put(settings,L"overlay_sidebar_collapsed",true);put(change,L"settings",settings);put(change,L"dry_run",true);

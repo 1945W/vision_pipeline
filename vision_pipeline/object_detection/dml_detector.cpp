@@ -20,6 +20,7 @@
 #include <stdexcept>
 
 #include "dml_detector.h"
+#include "runtime/thread_loops.h"
 #include "cv_vision_pipeline.h"
 #include "nodes/vision_runtime.h"
 #include "postProcess.h"
@@ -756,6 +757,9 @@ void DirectMLDetector::dmlInferenceThread()
                 static_cast<double>(detection.box.width),static_cast<double>(detection.box.height),detection.classId,detection.confidence});
             lastPreprocessTimeDML=slot.detector->lastPreprocessTimeDML;lastInferenceTimeDML=slot.detector->lastInferenceTimeDML;
             lastCopyTimeDML=slot.detector->lastCopyTimeDML;lastPostprocessTimeDML=slot.detector->lastPostprocessTimeDML;lastNmsTimeDML=slot.detector->lastNmsTimeDML;
+            g_preprocessStageMs.store(lastPreprocessTimeDML.count());
+            g_inferenceStageMs.store(lastInferenceTimeDML.count());
+            g_postprocessStageMs.store(lastPostprocessTimeDML.count());
             slot.error.clear();NodeVision::reportError(nodeKey,"");
             return result;
         }

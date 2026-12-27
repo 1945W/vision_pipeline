@@ -8,8 +8,18 @@ extern Config config;
 namespace
 {
     bool cfgDirty = false;
+    bool hasBaseline = false;
+    Config::SaveBaseline baseline;
     double cfgDirtyAt = 0.0;
     constexpr double kSaveDelaySec = 0.35;
+
+    bool ensureBaseline(const char* filename)
+    {
+        if (hasBaseline)
+            return true;
+        hasBaseline = config.captureSaveBaseline(baseline, filename ? filename : "config.ini");
+        return hasBaseline;
+    }
 }
 
 void OverlayConfig_MarkDirty()
@@ -30,8 +40,8 @@ void OverlayConfig_TrySave(const char* filename)
     if (ImGui::IsAnyItemActive())
         return;
 
-    config.saveConfig(filename ? filename : "config.ini");
-    cfgDirty = false;
+    if (ensureBaseline(filename) && config.saveConfigWithBaseline(baseline, filename ? filename : "config.ini"))
+        cfgDirty = false;
 }
 
 void OverlayConfig_SaveNow(const char* filename)
@@ -39,6 +49,27 @@ void OverlayConfig_SaveNow(const char* filename)
     if (!cfgDirty)
         return;
 
-    config.saveConfig(filename ? filename : "config.ini");
+    if (ensureBaseline(filename) && config.saveConfigWithBaseline(baseline, filename ? filename : "config.ini"))
+        cfgDirty = false;
+}
+
+bool OverlayConfig_SaveExplicit(const char* filename)
+{
+    if (!ensureBaseline(filename) ||
+        !config.saveConfigWithBackup(baseline, filename ? filename : "config.ini"))
+        return false;
     cfgDirty = false;
+    hasBaseline = false;
+    baseline = {};
+    return true;
+}
+
+bool OverlayConfig_RestoreBackup(const char* filename)
+{
+    if (!config.restoreConfigBackup(filename ? filename : "config.ini"))
+        return false;
+    cfgDirty = false;
+    hasBaseline = false;
+    baseline = {};
+    return true;
 }
