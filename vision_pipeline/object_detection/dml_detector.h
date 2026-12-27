@@ -16,8 +16,6 @@
 #include "nodes/node_graph.h"
 #include "inference_hotpath.h"
 
-extern std::atomic<std::uint64_t> dmlPendingFramesReplaced;
-
 class DirectMLDetector
 {
 public:

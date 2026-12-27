@@ -44,8 +44,6 @@ struct Esp32Telemetry
     std::string lastError;
 };
 
-extern std::atomic<std::uint64_t> esp32QueueDropped;
-
 // All transport operations are called by the worker and must have bounded duration.
 class Esp32SerialTransport
 {

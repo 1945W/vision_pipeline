@@ -1,4 +1,5 @@
 #include "esp32_hid_input.h"
+#include "runtime/input_state.h"
 
 #include <algorithm>
 #include <array>
@@ -177,8 +178,6 @@ std::uint8_t checksum(const std::uint8_t* bytes, std::size_t count)
 int bound(int value, int lo, int hi) { return std::max(lo, std::min(value, hi)); }
 }
 
-std::atomic<std::uint64_t> esp32QueueDropped{0};
-
 struct Esp32HidInput::Impl
 {
     struct Command
@@ -201,7 +200,7 @@ struct Esp32HidInput::Impl
                 stopping = true;
                 down = false;
                 state.droppedCommands += commands.size();
-                esp32QueueDropped.fetch_add(commands.size());
+                g_esp32QueueDropped.fetch_add(commands.size());
                 commands.clear();
                 commands.push_back({0, 0, false, true});
             }
@@ -220,13 +219,13 @@ struct Esp32HidInput::Impl
         if (release)
         {
             state.droppedCommands += commands.size();
-            esp32QueueDropped.fetch_add(commands.size());
+            g_esp32QueueDropped.fetch_add(commands.size());
             commands.clear();
         }
         else if (commands.size() >= 128)
         {
             ++state.droppedCommands;
-            ++esp32QueueDropped;
+            ++g_esp32QueueDropped;
             return false;
         }
         down = button;
@@ -349,7 +348,7 @@ struct Esp32HidInput::Impl
         state.buttonsMask = 0;
         down = false;
         state.droppedCommands += commands.size();
-        esp32QueueDropped.fetch_add(commands.size());
+        g_esp32QueueDropped.fetch_add(commands.size());
         commands.clear();
         received.clear();
         outstanding.clear();
@@ -582,7 +581,7 @@ bool Esp32HidInput::move(int dx, int dy, double captureToControlMs,
     if (impl_->commands.size() >= 128)
     {
         ++impl_->state.droppedCommands;
-        ++esp32QueueDropped;
+        ++g_esp32QueueDropped;
         return false;
     }
     impl_->commands.push_back({dx, dy, impl_->down, false, dispatchEnqueuedAt,

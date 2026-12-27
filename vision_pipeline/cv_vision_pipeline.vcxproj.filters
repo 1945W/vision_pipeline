@@ -68,6 +68,7 @@
     <ClCompile Include="depth\depth_anything_trt.cpp" />
     <ClCompile Include="depth\depth_mask.cpp" />
     <ClCompile Include="depth\depth_utils.cpp" />
+    <ClCompile Include="runtime\input_state.cpp" />
     <ClCompile Include="runtime\thread_loops_shared.cpp" />
     <ClCompile Include="runtime\mouse_thread_loop.cpp" />
     <ClCompile Include="runtime\game_overlay_loop.cpp" />

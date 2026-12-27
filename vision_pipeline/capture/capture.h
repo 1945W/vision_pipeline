@@ -24,8 +24,6 @@ extern std::atomic<int> screenHeight;
 
 extern std::atomic<int> captureFrameCount;
 extern std::atomic<int> captureFps;
-extern std::atomic<std::uint64_t> previewFramesReplaced;
-extern std::atomic<std::uint64_t> dmlPendingFramesReplaced;
 extern std::atomic<std::uint64_t> captureRetryCount;
 extern std::atomic<int> currentBackoffMs;
 extern std::mutex captureDiagnosticsMutex;

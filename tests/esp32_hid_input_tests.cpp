@@ -1,4 +1,5 @@
 #include "esp32_hid_input.h"
+#include "runtime/input_state.h"
 
 #include <algorithm>
 #include <array>
@@ -352,11 +353,14 @@ void testQueueDropTelemetry()
         std::lock_guard<std::mutex> lock(fake->mutex);
         return fake->writeBlocked;
     }, "worker did not enter blocked write");
+    const auto droppedBefore = g_esp32QueueDropped.load();
     for (int i = 0; i < 130; ++i)
         input.move(i + 2, 0);
     const auto status = input.status();
     require(status.queueDepth == 128 && status.droppedCommands == 2,
         "ESP32 command queue did not expose overflow drops and depth");
+    require(g_esp32QueueDropped.load() == droppedBefore + 2,
+        "shared ESP32 overflow counter did not match dropped commands");
     {
         std::lock_guard<std::mutex> lock(fake->mutex);
         fake->releaseWrites = true;

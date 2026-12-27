@@ -50,8 +50,6 @@ std::atomic<int> screenHeight(0);
 
 std::atomic<int> captureFrameCount(0);
 std::atomic<int> captureFps(0);
-std::atomic<std::uint64_t> previewFramesReplaced(0);
-std::atomic<std::uint64_t> dmlPendingFramesReplaced(0);
 std::atomic<std::uint64_t> captureRetryCount(0);
 std::atomic<int> currentBackoffMs(0);
 std::mutex captureDiagnosticsMutex;
@@ -1006,7 +1004,7 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                 if (frameQueue.size() >= 1)
                 {
                     frameQueue.pop_front();
-                    ++previewFramesReplaced;
+                    ++g_previewFramesReplaced;
                 }
                 frameQueue.push_back(latestFrame);
             }

@@ -811,7 +811,7 @@ void DirectMLDetector::processFrame(
         auto packet=NodeVision::makeFrame(detection_frame,source_frame,frameTimestamp,generation);
         std::lock_guard<std::mutex> lock(inferenceMutex);
         if (frameReady)
-            ++dmlPendingFramesReplaced;
+            ++g_dmlPendingFramesReplaced;
         currentGraphFrame=std::move(packet);
         frameReady=true;
         inferenceCV.notify_one();

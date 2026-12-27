@@ -127,12 +127,12 @@ void draw_debug()
             static_cast<unsigned long long>(captureRetryCount.load()),currentBackoffMs.load());
         if(!captureError.empty())ImGui::TextWrapped("Last capture error: %s",captureError.c_str());
         ImGui::Text("Replaced/dropped: Preview %llu  |  DML pending %llu",
-            static_cast<unsigned long long>(previewFramesReplaced.load()),
-            static_cast<unsigned long long>(dmlPendingFramesReplaced.load()));
+            static_cast<unsigned long long>(g_previewFramesReplaced.load()),
+            static_cast<unsigned long long>(g_dmlPendingFramesReplaced.load()));
         ImGui::Text("Mouse queue: %llu dropped / %zu queued",
             static_cast<unsigned long long>(g_mouseQueueDropped.load()),g_mouseQueueDepth.load());
         ImGui::Text("ESP32 queue drops: %llu",
-            static_cast<unsigned long long>(esp32QueueDropped.load()));
+            static_cast<unsigned long long>(g_esp32QueueDropped.load()));
         MouseDeviceStatus device;
         const char* deviceName="--";
         {
