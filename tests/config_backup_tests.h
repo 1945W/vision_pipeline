@@ -161,3 +161,42 @@ inline void configBaselineSurvivesAutosaves()
     check(settings.saveConfigWithBackup(missing) && read(backup) == "old backup",
         "First explicit save replaced an unrelated backup");
 }
+
+inline void configFailedSavePreservesBackup()
+{
+    namespace fs = std::filesystem;
+    const auto directory = fs::path("config_transaction_test_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directory(directory);
+    struct Cleanup
+    {
+        fs::path path;
+        ~Cleanup() { std::error_code error; fs::remove_all(path, error); }
+    } cleanup{directory};
+    auto check = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    auto read = [](const fs::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    const auto path = directory / "config.ini";
+    const auto backup = directory / "config.bak";
+    Config settings{};
+    check(settings.loadConfig(path.string()), "Could not create transaction test config");
+    Config::SaveBaseline baseline;
+    check(settings.captureSaveBaseline(baseline), "Could not capture transaction baseline");
+    { std::ofstream file(backup); file << "previous checkpoint"; }
+    fs::remove(path);
+    fs::create_directory(path);
+    settings.capture_fps = 33;
+    check(!settings.saveConfigWithBackup(baseline), "Save unexpectedly replaced a directory");
+    check(read(backup) == "previous checkpoint", "Failed save destroyed the previous checkpoint");
+    fs::remove(backup);
+    check(!settings.saveConfigWithBackup(baseline) && !fs::exists(backup),
+        "Failed save left a backup where none existed");
+    fs::remove(path);
+    check(settings.saveConfigWithBackup(baseline), "Could not retry after failed save");
+    check(settings.restoreConfigBackup() && settings.capture_fps == 120,
+        "Retry did not preserve the captured baseline");
+}

@@ -1447,6 +1447,7 @@ int main()
         { "configuration backup and restore", configBackupAndRestore },
         { "configuration backend persists", configBackendPersists },
         { "configuration baseline survives autosaves", configBaselineSurvivesAutosaves },
+        { "failed configuration save preserves backup", configFailedSavePreservesBackup },
         { "Profile 1 starts with baseline defaults", profileOneStartsWithBaselineDefaults },
         { "motion feedback uses graph calibration", motionFeedbackUsesOnlyGraphCalibration },
         { "nearest selection preserves detection geometry", nearestSelectionPreservesDetectionGeometry },

@@ -1206,12 +1206,23 @@ bool Config::saveConfigWithBackup(const SaveBaseline& baseline, const std::strin
     const auto absolute = std::filesystem::absolute(target, error).lexically_normal();
     if (error || baseline.target.empty() || absolute.string() != baseline.target)
         return false;
+    const auto stagedConfig = temporaryConfigPath(target);
+    if (!saveConfig(stagedConfig.string()))
+        return false;
+
+    auto removeStagedConfig = [&]() {
+        std::error_code cleanupError;
+        std::filesystem::remove(stagedConfig, cleanupError);
+    };
     if (baseline.existed)
     {
         auto backup = target;
         backup.replace_extension(".bak");
         if (backup == target)
+        {
+            removeStagedConfig();
             return false;
+        }
         const auto staging = temporaryConfigPath(backup);
         std::ofstream output(staging, std::ios::binary | std::ios::trunc);
         output.write(baseline.contents.data(), static_cast<std::streamsize>(baseline.contents.size()));
@@ -1219,12 +1230,59 @@ bool Config::saveConfigWithBackup(const SaveBaseline& baseline, const std::strin
         if (!output)
         {
             std::filesystem::remove(staging, error);
+            removeStagedConfig();
             return false;
         }
-        if (!replaceConfigFile(staging, backup))
+        const bool hadBackup = std::filesystem::exists(backup, error);
+        if (error)
+        {
+            std::filesystem::remove(staging, error);
+            removeStagedConfig();
             return false;
+        }
+        std::filesystem::path recovery;
+        if (hadBackup)
+        {
+            recovery = temporaryConfigPath(backup);
+            if (!std::filesystem::copy_file(backup, recovery, std::filesystem::copy_options::none, error))
+            {
+                std::error_code cleanupError;
+                std::filesystem::remove(recovery, cleanupError);
+                std::filesystem::remove(staging, cleanupError);
+                removeStagedConfig();
+                return false;
+            }
+        }
+        if (!replaceConfigFile(staging, backup))
+        {
+            std::filesystem::remove(recovery, error);
+            removeStagedConfig();
+            return false;
+        }
+        if (!replaceConfigFile(stagedConfig, target))
+        {
+            if (hadBackup)
+            {
+                // Keep the recovery copy if a second filesystem failure prevents rollback.
+                if (!MoveFileExW(recovery.c_str(), backup.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                    std::cerr << "[Config] Could not restore previous backup; recovery copy: "
+                        << recovery.string() << std::endl;
+            }
+            else
+            {
+                std::filesystem::remove(backup, error);
+                if (error)
+                    std::cerr << "[Config] Could not remove new backup after failed save: "
+                        << backup.string() << std::endl;
+            }
+            return false;
+        }
+        if (hadBackup)
+            std::filesystem::remove(recovery, error);
+        return true;
     }
-    return saveConfig(target.string());
+    return replaceConfigFile(stagedConfig, target);
 }
 
 bool Config::saveConfigWithBaseline(const SaveBaseline& baseline, const std::string& filename)
