@@ -15,6 +15,10 @@ struct trackingKalmanSettings
     double velocity_damping = 0.08;
     double max_velocity = 20000.0;
     int warmup_frames = 2;
+    bool adaptive_nis_enabled = false;
+    double adaptive_nis_gain = 0.35;
+    double adaptive_nis_ema_alpha = 0.25;
+    double tracker_smoothing_hint = 0.0;
 };
 
 struct trackingKalmanTelemetry
@@ -156,6 +160,7 @@ private:
         double p01 = 0.0;
         double p10 = 0.0;
         double p11 = 700.0;
+        double nisEma = 1.0;
     };
 
     static trackingKalmanSettings clampSettings(const trackingKalmanSettings& in)
@@ -167,6 +172,9 @@ private:
         out.velocity_damping = std::clamp(out.velocity_damping, 0.0, 3.0);
         out.max_velocity = std::clamp(out.max_velocity, 100.0, 60000.0);
         out.warmup_frames = std::clamp(out.warmup_frames, 0, 20);
+        out.adaptive_nis_gain = std::clamp(out.adaptive_nis_gain, 0.0, 2.0);
+        out.adaptive_nis_ema_alpha = std::clamp(out.adaptive_nis_ema_alpha, 0.05, 1.0);
+        out.tracker_smoothing_hint = std::clamp(out.tracker_smoothing_hint, 0.0, 20.0);
         return out;
     }
 
@@ -199,6 +207,8 @@ private:
         yAxis_.p11 = settings_.process_noise_velocity;
         xAxis_.p01 = xAxis_.p10 = 0.0;
         yAxis_.p01 = yAxis_.p10 = 0.0;
+        xAxis_.nisEma = 1.0;
+        yAxis_.nisEma = 1.0;
         warmupRemaining_ = settings_.warmup_frames;
         initialized_ = true;
         hasLastMeasurement_ = true;
@@ -220,9 +230,29 @@ private:
         axis.p00 = oldP00 + dt * (oldP01 + oldP10 + dt * oldP11) + settings_.process_noise_position * dt;
         axis.p01 = oldP01 + dt * oldP11;
         axis.p10 = oldP10 + dt * oldP11;
-        axis.p11 = oldP11 + settings_.process_noise_velocity * dt;
-
         const double innovation = measurement - axis.position;
+        double adaptiveVelocityNoiseMultiplier = 1.0;
+        if (settings_.adaptive_nis_enabled)
+        {
+            const double innovationVariance = std::max(1e-9, axis.p00 + settings_.measurement_noise);
+            const double nis = (innovation * innovation) / innovationVariance;
+            const double alphaNis = settings_.adaptive_nis_ema_alpha;
+            axis.nisEma = (1.0 - alphaNis) * axis.nisEma + alphaNis * nis;
+
+            const double smoothing = settings_.tracker_smoothing_hint;
+            const double quietMotionThreshold = 1.35 / (1.0 + 0.5 * smoothing);
+            const double maxMultiplier = 50000.0 / settings_.process_noise_velocity;
+            adaptiveVelocityNoiseMultiplier = std::clamp(
+                1.0 + settings_.adaptive_nis_gain * std::max(0.0, axis.nisEma - quietMotionThreshold),
+                1.0,
+                maxMultiplier);
+            axis.p11 = oldP11 + (adaptiveVelocityNoiseMultiplier * settings_.process_noise_velocity) * dt;
+        }
+        else
+        {
+            axis.p11 = oldP11 + settings_.process_noise_velocity * dt;
+        }
+
         const double s = std::max(1e-9, axis.p00 + settings_.measurement_noise);
         const double k0 = axis.p00 / s;
         const double k1 = axis.p10 / s;
@@ -240,6 +270,15 @@ private:
         axis.p01 = (1.0 - k0) * p01;
         axis.p10 = p10 - k1 * p00;
         axis.p11 = std::max(1e-9, p11 - k1 * p01);
+
+        if (settings_.adaptive_nis_enabled)
+        {
+            if (axis.p00 * axis.p11 - axis.p01 * axis.p10 < 1e-12)
+            {
+                axis.p00 += 1e-6;
+                axis.p11 += 1e-6;
+            }
+        }
 
         return innovation;
     }

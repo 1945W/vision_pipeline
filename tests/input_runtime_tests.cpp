@@ -1120,6 +1120,60 @@ void predictionNodesKeepIndependentState()
         "Configured lookahead must project motion when the optional prediction lead is zero");
 }
 
+void smartKalmanPerAxisNisAdaptsIndependently()
+{
+    tracking::trackingKalmanSettings legacySettings;
+    legacySettings.warmup_frames = 0;
+    legacySettings.velocity_damping = 0.0;
+
+    tracking::trackingKalmanSettings adaptiveSettings = legacySettings;
+    adaptiveSettings.adaptive_nis_enabled = true;
+    adaptiveSettings.adaptive_nis_gain = 2.0;
+    adaptiveSettings.adaptive_nis_ema_alpha = 1.0;
+
+    tracking::trackingKalman2D legacy;
+    tracking::trackingKalman2D adaptive;
+    legacy.setSettings(legacySettings);
+    adaptive.setSettings(adaptiveSettings);
+    legacy.update(0.0, 0.0, 0.016, 0.0);
+    adaptive.update(0.0, 0.0, 0.016, 0.0);
+
+    bool xAdapted = false;
+    for (int frame = 1; frame <= 20; ++frame)
+    {
+        const double x = frame <= 10 ? frame * 15.0 : (20 - frame) * 15.0;
+        const auto legacyTelemetry = legacy.update(x, 0.0, 0.016, 0.0);
+        const auto adaptiveTelemetry = adaptive.update(x, 0.0, 0.016, 0.0);
+        require(adaptiveTelemetry.estimate_y == legacyTelemetry.estimate_y &&
+            adaptiveTelemetry.velocity_y == legacyTelemetry.velocity_y,
+            "X-axis maneuver detection must not adapt the Y-axis filter");
+        xAdapted = xAdapted ||
+            std::abs(adaptiveTelemetry.estimate_x - legacyTelemetry.estimate_x) > 1e-6 ||
+            std::abs(adaptiveTelemetry.velocity_x - legacyTelemetry.velocity_x) > 1e-6;
+    }
+    require(xAdapted, "Adaptive NIS must increase process noise for an active X-axis maneuver");
+
+    adaptive.reset();
+    tracking::trackingKalman2D freshAdaptive;
+    freshAdaptive.setSettings(adaptiveSettings);
+    adaptive.update(5.0, 0.0, 0.016, 0.0);
+    freshAdaptive.update(5.0, 0.0, 0.016, 0.0);
+    const auto afterReset = adaptive.update(35.0, 0.0, 0.016, 0.0);
+    const auto fresh = freshAdaptive.update(35.0, 0.0, 0.016, 0.0);
+    require(afterReset.estimate_x == fresh.estimate_x &&
+        afterReset.velocity_x == fresh.velocity_x,
+        "Reset must restore the adaptive NIS EMA to its initial value");
+
+    adaptiveSettings.adaptive_nis_gain = 3.0;
+    adaptiveSettings.adaptive_nis_ema_alpha = 0.0;
+    adaptiveSettings.tracker_smoothing_hint = 21.0;
+    adaptive.setSettings(adaptiveSettings);
+    require(adaptive.settings().adaptive_nis_gain == 2.0 &&
+        adaptive.settings().adaptive_nis_ema_alpha == 0.05 &&
+        adaptive.settings().tracker_smoothing_hint == 20.0,
+        "Adaptive NIS tuning settings must be clamped to their supported ranges");
+}
+
 void nodeProfilesIgnoreGlobalTuning()
 {
     resetFixture();
@@ -1535,6 +1589,7 @@ int main()
         { "graph apply keeps expired Object invalid", graphApplyDoesNotResurrectExpiredObject },
         { "prediction nodes keep independent state", predictionNodesKeepIndependentState }
         ,{ "modular prediction preserves original filter", modularPredictionMatchesOriginalFilter }
+        ,{ "adaptive Kalman NIS adapts per axis", smartKalmanPerAxisNisAdaptsIndependently }
         ,{ "node profiles ignore global tuning", nodeProfilesIgnoreGlobalTuning }
         ,{ "queue cancel keeps other wind state", cancelingtrackingQueueKeepsOtherWindState }
         ,{ "Trigger prediction survives inactive tracking", predictionInTriggerBranchSurvivesInactivetracking }
