@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <deque>
 #include <cstdint>
+#include <string>
 
 extern std::atomic<bool> detection_resolution_changed;
 extern std::atomic<bool> capture_method_changed;
@@ -23,6 +24,13 @@ extern std::atomic<int> screenHeight;
 
 extern std::atomic<int> captureFrameCount;
 extern std::atomic<int> captureFps;
+extern std::atomic<std::uint64_t> previewFramesReplaced;
+extern std::atomic<std::uint64_t> dmlPendingFramesReplaced;
+extern std::atomic<std::uint64_t> captureRetryCount;
+extern std::atomic<int> currentBackoffMs;
+extern std::mutex captureDiagnosticsMutex;
+extern std::string activeCaptureBackend;
+extern std::string lastCaptureError;
 extern std::chrono::time_point<std::chrono::high_resolution_clock> captureFpsStartTime;
 
 extern std::atomic<uint64_t> captureWinrtPollAttemptsTotal;

@@ -8,6 +8,7 @@
 #include <thread>
 #include <mutex>
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <timeapi.h>
 #include <condition_variable>
@@ -17,10 +18,12 @@
 #include <optional>
 #include <queue>
 #include <string>
+#include <sstream>
 #include <utility>
 #include <vector>
 
 #include "capture.h"
+#include "capture_backoff.h"
 #include "nodes/vision_runtime.h"
 #ifdef USE_CUDA
 #include "trt_detector.h"
@@ -47,6 +50,12 @@ std::atomic<int> screenHeight(0);
 
 std::atomic<int> captureFrameCount(0);
 std::atomic<int> captureFps(0);
+std::atomic<std::uint64_t> previewFramesReplaced(0);
+std::atomic<std::uint64_t> captureRetryCount(0);
+std::atomic<int> currentBackoffMs(0);
+std::mutex captureDiagnosticsMutex;
+std::string activeCaptureBackend;
+std::string lastCaptureError;
 std::chrono::time_point<std::chrono::high_resolution_clock> captureFpsStartTime;
 
 std::atomic<uint64_t> captureWinrtPollAttemptsTotal(0);
@@ -369,6 +378,45 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
 
         WinrtApartmentGuard winrtApartment;
         std::string activeCapturerMethod;
+        std::string latestCreateError;
+        CaptureRetryBackoff captureBackoff;
+        auto publishActiveBackend = [&](const std::string& method)
+        {
+            std::string label = method;
+            if (method == "duplication_api")
+            {
+#ifdef USE_CUDA
+                label = "DDA-GPU";
+#else
+                label = "DDA-CPU";
+#endif
+            }
+            else if (method == "winrt")
+                label = "WinRT";
+            else if (method == "virtual_camera")
+            {
+                std::string camera = currentCfg.virtual_camera_name;
+                std::transform(camera.begin(), camera.end(), camera.begin(),
+                    [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+                label = camera.find("MSMF") != std::string::npos
+                    ? "VirtualCam-MSMF" : "VirtualCam-DSHOW";
+            }
+            else if (method == "udp_capture")
+                label = "UDP";
+            std::lock_guard<std::mutex> lock(captureDiagnosticsMutex);
+            activeCaptureBackend = label;
+        };
+        auto publishCaptureError = [](const std::string& error)
+        {
+            std::lock_guard<std::mutex> lock(captureDiagnosticsMutex);
+            lastCaptureError = error;
+        };
+        auto resetCaptureBackoff = [&]()
+        {
+            captureRetryCount.store(0);
+            captureBackoff.reset();
+            currentBackoffMs.store(captureBackoff.currentDelayMs());
+        };
         // Remember an unsupported DDA Object so a failed WinRT retry does not
         // recreate DDA and repeat the same error every second.
         std::optional<std::pair<int, std::string>> unsupportedDdaObject;
@@ -376,6 +424,7 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
         auto createCapturer = [&](const CaptureThreadConfig& cfg, int width, int height) -> std::unique_ptr<IScreenCapture>
         {
             activeCapturerMethod.clear();
+            latestCreateError.clear();
             try
             {
                 const std::string method = NormalizeCaptureMethod(cfg.capture_method);
@@ -404,6 +453,11 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                             activeCapturerMethod = method;
                             return capture;
                         }
+                        std::ostringstream result;
+                        result << "DDA initialization failed (HRESULT 0x" << std::hex
+                            << static_cast<unsigned long>(capture->initializationResult()) << ")";
+                        latestCreateError = result.str();
+                        publishCaptureError(latestCreateError);
                         if (capture->initializationResult() != DXGI_ERROR_UNSUPPORTED || capture->monitorDevice().empty())
                             return nullptr;
 
@@ -470,6 +524,8 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
             }
             catch (const winrt::hresult_error& e)
             {
+                latestCreateError = winrt::to_string(e.message());
+                publishCaptureError(latestCreateError);
                 std::cerr << "[Capture] Failed to initialize "
                     << (unsupportedDdaObject ? "WinRT fallback" : cfg.capture_method)
                     << " capture: " << winrt::to_string(e.message()) << std::endl;
@@ -477,6 +533,8 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
             }
             catch (const std::exception& e)
             {
+                latestCreateError = e.what();
+                publishCaptureError(latestCreateError);
                 std::cerr << "[Capture] Failed to initialize "
                     << (unsupportedDdaObject ? "WinRT fallback" : cfg.capture_method)
                     << " capture: " << e.what() << std::endl;
@@ -502,9 +560,19 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
         };
 
         std::unique_ptr<IScreenCapture> capturer = initiallyRequested?createCapturer(currentCfg, captureWidth, captureHeight):nullptr;
+        publishActiveBackend(activeCapturerMethod);
+        resetCaptureBackoff();
         publishCaptureSourceSize(capturer.get());
         auto lastCapturerCreateAttempt = std::chrono::steady_clock::now();
+        if (!capturer && initiallyRequested)
+        {
+            ++captureRetryCount;
+            currentBackoffMs.store(captureBackoff.recordFailure());
+            if (latestCreateError.empty())
+                publishCaptureError("Capture backend initialization failed");
+        }
         bool waitingForWinrtWindowObject = !capturer && IsWinrtWindowObjectMissing(currentCfg);
+        bool captureHasSucceeded = false;
 
         auto clearCaptureFrames = [&]()
         {
@@ -646,15 +714,27 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                 // WinRT must be destroyed before apartment teardown.
                 capturer.reset();
                 activeCapturerMethod.clear();
+                publishActiveBackend({});
+                publishCaptureError({});
+                captureRetryCount.store(0);
+                captureBackoff.reset();
+                currentBackoffMs.store(captureBackoff.currentDelayMs());
+                captureHasSucceeded = false;
 
                 if (nextMethod == "virtual_camera")
                     VirtualCameraCapture::GetAvailableVirtualCameras(true);
 
                 capturer = createCapturer(currentCfg, captureWidth, captureHeight);
+                publishActiveBackend(activeCapturerMethod);
                 publishCaptureSourceSize(capturer.get());
                 if (!capturer)
                 {
                     activeCapturerMethod.clear();
+                    publishActiveBackend({});
+                    ++captureRetryCount;
+                    currentBackoffMs.store(captureBackoff.recordFailure());
+                    publishCaptureError(latestCreateError.empty()
+                        ? "Capture backend initialization failed" : latestCreateError);
                     waitingForWinrtWindowObject = IsWinrtWindowObjectMissing(currentCfg);
                 }
 
@@ -675,12 +755,14 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                 }
 
                 const auto now = std::chrono::steady_clock::now();
-                if (now - lastCapturerCreateAttempt >= std::chrono::seconds(1))
+                if (now - lastCapturerCreateAttempt >= std::chrono::milliseconds(
+                    std::max(250, currentBackoffMs.load())))
                 {
                     if (NormalizeCaptureMethod(currentCfg.capture_method) == "virtual_camera")
                         VirtualCameraCapture::GetAvailableVirtualCameras(true);
 
                     capturer = createCapturer(currentCfg, captureWidth, captureHeight);
+                    publishActiveBackend(activeCapturerMethod);
                     publishCaptureSourceSize(capturer.get());
                     lastCapturerCreateAttempt = now;
 
@@ -694,6 +776,11 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                     else
                     {
                         activeCapturerMethod.clear();
+                        publishActiveBackend({});
+                        ++captureRetryCount;
+                        currentBackoffMs.store(captureBackoff.recordFailure());
+                        publishCaptureError(latestCreateError.empty()
+                            ? "Capture backend initialization failed" : latestCreateError);
                         waitingForWinrtWindowObject = IsWinrtWindowObjectMissing(currentCfg);
                     }
                 }
@@ -894,10 +981,19 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
 
             if (!sourceCpu.empty())
             {
+                if (!captureHasSucceeded || captureRetryCount.load() != 0)
+                {
+                    resetCaptureBackoff();
+                    captureHasSucceeded = true;
+                    publishCaptureError({});
+                }
                 std::lock_guard<std::mutex> lock(frameMutex);
                 latestFrame = sourceCpu;
                 if (frameQueue.size() >= 1)
+                {
                     frameQueue.pop_front();
+                    ++previewFramesReplaced;
+                }
                 frameQueue.push_back(latestFrame);
             }
             frameCV.notify_one();

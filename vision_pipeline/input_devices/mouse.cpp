@@ -73,6 +73,7 @@ void MouseThread::requestStop()
         ++queueGeneration;
         while (!moveQueue.empty())
             moveQueue.pop();
+        g_mouseQueueDepth.store(0);
     }
     queueCv.notify_all();
 }
@@ -95,8 +96,13 @@ void MouseThread::queueMove(int dx, int dy, double pixelScaleX, double pixelScal
     std::lock_guard lg(queueMtx);
     if (workerStop)
         return;
-    if (moveQueue.size() >= queueLimit) moveQueue.pop();
+    if (moveQueue.size() >= queueLimit)
+    {
+        moveQueue.pop();
+        ++g_mouseQueueDropped;
+    }
     moveQueue.push({ dx, dy, detectionGeneration, queueGeneration, pixelScaleX, pixelScaleY });
+    g_mouseQueueDepth.store(moveQueue.size());
     queueCv.notify_one();
 }
 
@@ -113,6 +119,7 @@ void MouseThread::moveWorkerLoop()
 
             Move m = moveQueue.front();
             moveQueue.pop();
+            g_mouseQueueDepth.store(moveQueue.size());
             ul.unlock();
 
             std::lock_guard<std::mutex> dispatchLock(dispatchMutex);
@@ -477,14 +484,28 @@ void MouseThread::sendMovementToDriver(int dx, int dy, std::uint64_t generation,
     }
 
     bool sent = false;
+    double writeDurationMs = 0.0;
     detectionBuffer.withCurrentGeneration(generation, [&] {
         std::lock_guard<std::mutex> lock(inputDevicesMutex);
 
         if (workerStop || editorInputCaptured.load() || !mouseInput)
             return;
 
+        const auto writeStarted = std::chrono::steady_clock::now();
         sent = mouseInput->move(dx, dy);
+        writeDurationMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - writeStarted).count();
     });
+
+    if (writeDurationMs > 0.0)
+    {
+        g_deviceWriteMs.store(writeDurationMs);
+        const double previous = g_deviceWriteEmaMs.load();
+        g_deviceWriteEmaMs.store(previous > 0.0 ? previous * 0.8 + writeDurationMs * 0.2 : writeDurationMs);
+        g_endToEndLatencyMs.store(g_captureToControlMs.load() + writeDurationMs);
+        g_latencySampleTimestampMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
 
     if (sent)
     {
@@ -659,6 +680,7 @@ void MouseThread::clearQueuedMoves()
     ++queueGeneration;
     while (!moveQueue.empty())
         moveQueue.pop();
+    g_mouseQueueDepth.store(0);
     resetWindScalars();
 }
 

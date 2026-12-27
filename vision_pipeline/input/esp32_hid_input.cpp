@@ -177,6 +177,8 @@ std::uint8_t checksum(const std::uint8_t* bytes, std::size_t count)
 int bound(int value, int lo, int hi) { return std::max(lo, std::min(value, hi)); }
 }
 
+std::atomic<std::uint64_t> esp32QueueDropped{0};
+
 struct Esp32HidInput::Impl
 {
     struct Command { int dx, dy; bool down, release; };
@@ -192,6 +194,8 @@ struct Esp32HidInput::Impl
             {
                 stopping = true;
                 down = false;
+                state.droppedCommands += commands.size();
+                esp32QueueDropped.fetch_add(commands.size());
                 commands.clear();
                 commands.push_back({0, 0, false, true});
             }
@@ -207,9 +211,17 @@ struct Esp32HidInput::Impl
         if (stopping || !state.connected)
             return false;
         if (release)
+        {
+            state.droppedCommands += commands.size();
+            esp32QueueDropped.fetch_add(commands.size());
             commands.clear();
+        }
         else if (commands.size() >= 128)
+        {
+            ++state.droppedCommands;
+            ++esp32QueueDropped;
             return false;
+        }
         down = button;
         commands.push_back({dx, dy, button, release});
         wake.notify_one();
@@ -250,6 +262,7 @@ struct Esp32HidInput::Impl
                 received.erase(received.begin());
                 continue;
             }
+
             if (received.size() < 12)
                 break;
             if (checksum(received.data(), 11) != received[11])
@@ -284,6 +297,24 @@ struct Esp32HidInput::Impl
             received.erase(received.begin(), received.begin() + 12);
         }
         return acknowledged;
+    }
+
+    bool writeFrame(const std::uint8_t* data, std::size_t size)
+    {
+        const auto started = Clock::now();
+        const bool succeeded = transport->write(data, size);
+        const double elapsed = std::chrono::duration<double, std::milli>(
+            Clock::now() - started).count();
+        std::lock_guard<std::mutex> lock(mutex);
+        state.lastWriteMs = elapsed;
+        if (!succeeded)
+        {
+            ++state.writeFailures;
+            state.lastError = "ESP32 serial write failed";
+        }
+        else
+            state.lastError.clear();
+        return succeeded;
     }
 
     void disconnect()
@@ -324,7 +355,7 @@ struct Esp32HidInput::Impl
                 if (connected)
                 {
                     const auto release = encode({0, 0, false, true}, current);
-                    transport->write(release.data(), release.size());
+                    writeFrame(release.data(), release.size());
                 }
                 disconnect();
                 serialOpen = false;
@@ -348,6 +379,9 @@ struct Esp32HidInput::Impl
                     serialOpen = true;
                     openedAt = Clock::now();
                     nextHeartbeat = openedAt;
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if (hasConnectedBefore)
+                        ++state.reconnectCount;
                 }
             }
             if (serialOpen)
@@ -380,7 +414,7 @@ struct Esp32HidInput::Impl
                         current.mouseMode = false;
                     }
                     const auto frame = encode(command, current);
-                    if (!transport->write(frame.data(), frame.size()))
+                    if (!writeFrame(frame.data(), frame.size()))
                     {
                         disconnect();
                         serialOpen = false;
@@ -421,7 +455,7 @@ struct Esp32HidInput::Impl
                 {
                     // Confirm the protocol before sending a release or accepting input.
                     const auto release = encode({0, 0, false, true}, current);
-                    if (!transport->write(release.data(), release.size()))
+                    if (!writeFrame(release.data(), release.size()))
                     {
                         disconnect();
                         serialOpen = false;
@@ -430,6 +464,7 @@ struct Esp32HidInput::Impl
                     }
                     std::lock_guard<std::mutex> lock(mutex);
                     state.connected = true;
+                    hasConnectedBefore = true;
                     connected = true;
                 }
                 Clock::time_point last;
@@ -466,7 +501,7 @@ struct Esp32HidInput::Impl
     std::deque<Pending> outstanding;
     Clock::time_point lastTelemetry{};
     std::uint8_t sequence = 0;
-    bool down = false, stopping = false, reconnectRequested = false;
+    bool down = false, stopping = false, reconnectRequested = false, hasConnectedBefore = false;
     std::thread worker;
 };
 
@@ -476,11 +511,23 @@ Esp32HidInput::Esp32HidInput(const Esp32Settings& settings, std::unique_ptr<Esp3
     : impl_(std::make_unique<Impl>(settings, std::move(transport))) {}
 Esp32HidInput::~Esp32HidInput() = default;
 bool Esp32HidInput::isOpen() const { return telemetry().connected; }
+MouseDeviceStatus Esp32HidInput::status() const
+{
+    const auto value = telemetry();
+    return { value.connected, value.reconnectCount, value.writeFailures, value.lastWriteMs,
+        value.queueDepth, value.droppedCommands, value.lastError };
+}
 bool Esp32HidInput::move(int dx, int dy)
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (impl_->stopping || !impl_->state.connected || impl_->commands.size() >= 128)
+    if (impl_->stopping || !impl_->state.connected)
         return false;
+    if (impl_->commands.size() >= 128)
+    {
+        ++impl_->state.droppedCommands;
+        ++esp32QueueDropped;
+        return false;
+    }
     impl_->commands.push_back({dx, dy, impl_->down, false});
     impl_->wake.notify_one();
     return true;
@@ -506,7 +553,9 @@ void Esp32HidInput::updateSettings(const Esp32Settings& settings)
 Esp32Telemetry Esp32HidInput::telemetry() const
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->state;
+    auto snapshot = impl_->state;
+    snapshot.queueDepth = impl_->commands.size();
+    return snapshot;
 }
 void Esp32HidInput::reconnect()
 {

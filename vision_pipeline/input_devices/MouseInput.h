@@ -33,6 +33,17 @@ enum class MouseInputMethod
 std::optional<MouseInputMethod> ParseMouseInputMethod(const std::string& method);
 std::string MouseInputMethodName(MouseInputMethod method);
 
+struct MouseDeviceStatus
+{
+    bool connected = false;
+    std::uint64_t reconnectCount = 0;
+    std::uint64_t writeFailures = 0;
+    double lastWriteMs = 0.0;
+    std::size_t queueDepth = 0;
+    std::uint64_t droppedCommands = 0;
+    std::string lastError;
+};
+
 class IMouseInput
 {
 public:
@@ -40,6 +51,7 @@ public:
 
     virtual const char* name() const = 0;
     virtual bool isOpen() const = 0;
+    virtual MouseDeviceStatus status() const { return { isOpen() }; }
     virtual bool move(int dx, int dy) = 0;
     virtual bool leftDown() = 0;
     virtual bool leftUp() = 0;

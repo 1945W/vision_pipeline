@@ -773,6 +773,7 @@ std::vector<TrackDebugInfo> MultiObjectTracker::getDebugTracks() const
         d.pivotY = t.pivotY;
         d.velocityX = t.velocity.x;
         d.velocityY = t.velocity.y;
+        d.confidence = t.confidence;
         d.lastUpdate = t.lastUpdate;
         d.observedThisFrame = t.observedThisFrame;
         d.missedFrames = t.missed;

@@ -23,6 +23,8 @@
 #include "runtime/thread_loops.h"
 #include "cv_vision_pipeline.h"
 #include "nodes/vision_runtime.h"
+
+std::atomic<std::uint64_t> dmlPendingFramesReplaced{0};
 #include "postProcess.h"
 #include "capture.h"
 #include "runtime/input_state.h"
@@ -809,6 +811,8 @@ void DirectMLDetector::processFrame(
     detectionBuffer.withCurrentGeneration(generation,[&] {
         auto packet=NodeVision::makeFrame(detection_frame,source_frame,frameTimestamp,generation);
         std::lock_guard<std::mutex> lock(inferenceMutex);
+        if (frameReady)
+            ++dmlPendingFramesReplaced;
         currentGraphFrame=std::move(packet);
         frameReady=true;
         inferenceCV.notify_one();

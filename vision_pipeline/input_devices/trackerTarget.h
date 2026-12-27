@@ -73,10 +73,13 @@ struct TrackDebugInfo
     double pivotY = 0.0;
     double velocityX = 0.0;
     double velocityY = 0.0;
+    double confidence = 0.0;
     std::chrono::steady_clock::time_point lastUpdate{};
     bool observedThisFrame = false;
     int missedFrames = 0;
     bool isLocked = false;
+    bool predictionReady = false;
+    double effectiveLookaheadMs = 0.0;
 };
 
 class MultiObjectTracker

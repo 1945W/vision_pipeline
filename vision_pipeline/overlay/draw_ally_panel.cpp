@@ -246,7 +246,7 @@ void draw_ally_page(AllyPage page)
 
     for (int i = 1; i <= 3; ++i)
     {
-        const std::string profileLabel = std::string(tr("Profile ", "Профиль ")) + std::to_string(i);
+        const std::string profileLabel = std::string(tr("Config Slot ", "Слот конфигурации ")) + std::to_string(i);
         if (i > 1 && fitsSameLine(profileLabel.c_str()))
             ImGui::SameLine();
         const bool active = activeConfigProfile.load() == i;
@@ -284,15 +284,17 @@ void draw_ally_page(AllyPage page)
         if (active)
             ImGui::PopStyleColor();
     }
-    if (fitsSameLine(tr("Save Profile", "Сохранить профиль")))
+    if (fitsSameLine(tr("Save Config Slot", "Сохранить слот")))
         ImGui::SameLine();
-    if (ImGui::Button(tr("Save Profile", "Сохранить профиль")))
+    if (ImGui::Button(tr("Save Config Slot", "Сохранить слот")))
     {
         const int profile = activeConfigProfile.load();
         config.saveProfile(profile);
         NodeEditor_Flush();
     }
     ImGui::Spacing();
+    ImGui::TextDisabled("%s", tr("Config Slots (1-3) are separate from Graph Calibration Profiles.",
+        "Слоты конфигурации (1–3) отделены от калибровочных профилей графа."));
     const bool focusSearch = ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_K, false);
     if (focusSearch)
         ImGui::SetKeyboardFocusHere();
@@ -315,10 +317,14 @@ void draw_ally_page(AllyPage page)
     const int liveCaptureFps = captureFps.load();
     if (!compact)
     {
-    ImGui::TextWrapped(tr("Capture %d FPS  |  Inference %.0f FPS  |  E2E %.1f ms",
-        "Захват %d FPS  |  Инференс %.0f FPS  |  Задержка %.1f мс"),
-        liveCaptureFps,
-        g_inferenceFps.load(), g_endToEndLatencyMs.load());
+    if(g_latencyIsStale.load())
+        ImGui::TextWrapped(tr("Capture %d FPS  |  Inference %.0f FPS  |  E2E --",
+            "Захват %d FPS  |  Инференс %.0f FPS  |  Задержка --"),
+            liveCaptureFps,g_inferenceFps.load());
+    else
+        ImGui::TextWrapped(tr("Capture %d FPS  |  Inference %.0f FPS  |  E2E %.1f ms",
+            "Захват %d FPS  |  Инференс %.0f FPS  |  Задержка %.1f мс"),
+            liveCaptureFps,g_inferenceFps.load(),g_endToEndLatencyMs.load());
     if (liveCaptureFps <= 0)
     {
         ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.25f, 1.0f), "%s", tr("STALLED", "НЕТ КАДРОВ"));
@@ -339,6 +345,17 @@ void draw_ally_page(AllyPage page)
                 : tr("serial port closed", "последовательный порт закрыт");
     }
     ImGui::TextWrapped(tr("Input %s: %s", "Ввод %s: %s"), config.input_method.c_str(), inputStatus);
+    if (compact)
+    {
+        if (g_latencyIsStale.load())
+            ImGui::TextDisabled(tr("Cap %d | Inf %.0f | E2E --",
+                "Захват %d | Инференс %.0f | Задержка --"),
+                liveCaptureFps,g_inferenceFps.load());
+        else
+            ImGui::TextDisabled(tr("Cap %d | Inf %.0f | E2E %.1f ms",
+                "Захват %d | Инференс %.0f | Задержка %.1f мс"),
+                liveCaptureFps,g_inferenceFps.load(),g_endToEndLatencyMs.load());
+    }
     static std::string explicitConfigStatus;
     if (ImGui::Button(tr("Save Config", "Сохранить конфигурацию"), ImVec2(0.0f, compact ? 0.0f : 44.0f)))
     {
@@ -627,7 +644,13 @@ void draw_ally_page(AllyPage page)
     ImGui::Text(tr("Inference: %.2f ms", "Инференс: %.2f мс"), inferenceMs);
     ImGui::Text(tr("Postprocess: %.2f ms", "Постобработка: %.2f мс"), postprocessMs);
     ImGui::Text(tr("Tracking graph: %.2f ms", "Граф наведения: %.2f мс"), g_trackingStageMs.load());
-    ImGui::Text(tr("Total E2E: %.2f ms", "Полная задержка: %.2f мс"), g_endToEndLatencyMs.load());
+    ImGui::Text(tr("Capture to control: %.2f ms", "Захват до управления: %.2f мс"), g_captureToControlMs.load());
+    ImGui::Text(tr("Device write: %.2f ms (EMA %.2f ms)", "Запись устройства: %.2f мс (EMA %.2f мс)"),
+        g_deviceWriteMs.load(),g_deviceWriteEmaMs.load());
+    if(g_latencyIsStale.load())
+        ImGui::TextDisabled("%s",tr("Total E2E: -- (stale)","Полная задержка: -- (устарело)"));
+    else
+        ImGui::Text(tr("Total E2E: %.2f ms", "Полная задержка: %.2f мс"), g_endToEndLatencyMs.load());
     ImGui::EndChild();
     }
 

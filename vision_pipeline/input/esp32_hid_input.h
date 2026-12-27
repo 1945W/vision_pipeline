@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <atomic>
 #include <memory>
 #include <string>
 
@@ -35,7 +36,15 @@ struct Esp32Telemetry
     double rttMs = 0;
     std::uint64_t crcErrors = 0;
     std::uint64_t droppedFrames = 0;
+    std::uint64_t reconnectCount = 0;
+    std::uint64_t writeFailures = 0;
+    std::uint64_t droppedCommands = 0;
+    std::size_t queueDepth = 0;
+    double lastWriteMs = 0.0;
+    std::string lastError;
 };
+
+extern std::atomic<std::uint64_t> esp32QueueDropped;
 
 // All transport operations are called by the worker and must have bounded duration.
 class Esp32SerialTransport
@@ -57,6 +66,7 @@ public:
 
     const char* name() const override { return "ESP32"; }
     bool isOpen() const override;
+    MouseDeviceStatus status() const override;
     bool move(int dx, int dy) override;
     bool leftDown() override;
     bool leftUp() override;

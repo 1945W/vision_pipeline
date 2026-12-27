@@ -11,12 +11,17 @@
 #include "overlay/ui_sections.h"
 #include "nodes/node_graph.h"
 #include "runtime/thread_loops.h"
+#include "capture/capture.h"
+#include "cv_vision_pipeline.h"
+#include "input/esp32_hid_input.h"
 #include "scr/data_collector.h"
 #include <opencv2/core.hpp>
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <mutex>
+#include <string>
 #include <vector>
 
 void draw_debug()
@@ -87,19 +92,66 @@ void draw_debug()
     if(OverlayUI::BeginSection("Tracker","diagnostic_tracker"))
     {
         ImGui::Text("Latest tracker: %zu tracks / locked ID %d",tracks.size(),locked);
-        if(ImGui::BeginTable("##tracks",7,ImGuiTableFlags_Borders|ImGuiTableFlags_RowBg|ImGuiTableFlags_ScrollY,ImVec2(0,240)))
+        if(ImGui::BeginTable("##tracks",11,ImGuiTableFlags_Borders|ImGuiTableFlags_RowBg|ImGuiTableFlags_ScrollY,ImVec2(0,240)))
         {
-            for(const char* name:{"ID","Class","Locked","Observed","Missed","Position","Speed"})ImGui::TableSetupColumn(name);
+            for(const char* name:{"ID","Class","Locked","Observed","Missed","Confidence","Obs Age (ms)","Prediction Ready","Effective Lookahead (ms)","Position","Speed"})ImGui::TableSetupColumn(name);
             ImGui::TableHeadersRow();ImGuiListClipper clipper;clipper.Begin(static_cast<int>(tracks.size()));
             while(clipper.Step())for(int i=clipper.DisplayStart;i<clipper.DisplayEnd;++i)
             {
                 const auto& track=tracks[i];ImGui::TableNextRow();ImGui::TableNextColumn();ImGui::Text("%d",track.trackId);
                 ImGui::TableNextColumn();ImGui::Text("%d",track.classId);ImGui::TableNextColumn();ImGui::TextUnformatted(track.isLocked?"Yes":"No");
                 ImGui::TableNextColumn();ImGui::TextUnformatted(track.observedThisFrame?"Yes":"No");ImGui::TableNextColumn();ImGui::Text("%d",track.missedFrames);
+                ImGui::TableNextColumn();ImGui::Text("%.2f",track.confidence);
+                ImGui::TableNextColumn();ImGui::Text("%.1f",track.lastUpdate.time_since_epoch().count()
+                    ? std::max(0.0, std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - track.lastUpdate).count()) : 0.0);
+                ImGui::TableNextColumn();ImGui::TextUnformatted(track.predictionReady?"Yes":"No");
+                ImGui::TableNextColumn();ImGui::Text("%.1f",track.effectiveLookaheadMs);
                 ImGui::TableNextColumn();ImGui::Text("%.0f, %.0f",track.pivotX,track.pivotY);ImGui::TableNextColumn();ImGui::Text("%.0f",std::hypot(track.velocityX,track.velocityY));
             }
             ImGui::EndTable();
         }
+        OverlayUI::EndSection();
+    }
+    if(OverlayUI::BeginSection("Pipeline health & hardware","diagnostic_pipeline_health"))
+    {
+        std::string backend;
+        std::string captureError;
+        {
+            std::lock_guard<std::mutex> lock(captureDiagnosticsMutex);
+            backend=activeCaptureBackend;
+            captureError=lastCaptureError;
+        }
+        ImGui::Text("Capture backend: %s",backend.empty()?"--":backend.c_str());
+        ImGui::Text("Capture retries: %llu  |  Backoff: %d ms",
+            static_cast<unsigned long long>(captureRetryCount.load()),currentBackoffMs.load());
+        if(!captureError.empty())ImGui::TextWrapped("Last capture error: %s",captureError.c_str());
+        ImGui::Text("Replaced/dropped: Preview %llu  |  DML pending %llu",
+            static_cast<unsigned long long>(previewFramesReplaced.load()),
+            static_cast<unsigned long long>(dmlPendingFramesReplaced.load()));
+        ImGui::Text("Mouse queue: %llu dropped / %zu queued",
+            static_cast<unsigned long long>(g_mouseQueueDropped.load()),g_mouseQueueDepth.load());
+        ImGui::Text("ESP32 queue drops: %llu",
+            static_cast<unsigned long long>(esp32QueueDropped.load()));
+        MouseDeviceStatus device;
+        const char* deviceName="--";
+        {
+            std::lock_guard<std::mutex> lock(inputDevicesMutex);
+            if(activeMouseInputOwner)
+            {
+                device=activeMouseInputOwner->status();
+                deviceName=activeMouseInputOwner->name();
+            }
+        }
+        device.lastWriteMs=std::max(device.lastWriteMs,g_deviceWriteMs.load());
+        ImGui::Text("Output %s: %s  |  Reconnects %llu  |  Write failures %llu",
+            deviceName,device.connected?"Connected":"Disconnected",
+            static_cast<unsigned long long>(device.reconnectCount),
+            static_cast<unsigned long long>(device.writeFailures));
+        ImGui::Text("Last write: %.2f ms  |  Queue: %zu  |  Dropped: %llu",
+            device.lastWriteMs,device.queueDepth,
+            static_cast<unsigned long long>(device.droppedCommands));
+        if(!device.lastError.empty())ImGui::TextWrapped("Last output error: %s",device.lastError.c_str());
         OverlayUI::EndSection();
     }
 }

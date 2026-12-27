@@ -118,6 +118,7 @@ MakcuConnection::MakcuConnection(const std::string& port, unsigned int baud_rate
             else
                 std::cerr << " (no error detail from Medius library)";
             std::cerr << std::endl;
+            last_error_ = "MAKCU Medius connection failed";
             reconnect_thread_ = std::thread(&MakcuConnection::reconnectLoop, this);
             return;
         }
@@ -188,6 +189,9 @@ bool MakcuConnection::connectStandard(const std::string& port)
     if (!info.port.empty())
         serial_port_ = info.port;
     is_open_ = true;
+    if (has_connected_)
+        ++reconnect_count_;
+    has_connected_ = true;
     std::cout << "[Makcu] Connected via makcu::Device: " << serial_port_
               << " (requested baudrate " << configured_baud_rate_ << ")" << std::endl;
     return true;
@@ -242,6 +246,10 @@ void MakcuConnection::reconnectLoop()
                 mediusDev = candidate;
                 serial_port_ = "COM" + std::to_string(port);
                 is_open_ = true;
+                if (has_connected_)
+                    ++reconnect_count_;
+                has_connected_ = true;
+                last_error_.clear();
             }
         }
     }
@@ -257,6 +265,12 @@ bool MakcuConnection::isOpen() const
     return is_open_ && device_ && device_->isConnected();
 }
 
+std::string MakcuConnection::lastError() const
+{
+    std::lock_guard<std::mutex> deviceLock(device_mutex_);
+    return last_error_;
+}
+
 bool MakcuConnection::sendCommand(const std::string& command)
 {
     if (firmware_mode_ == FirmwareMode::Medius)
@@ -264,7 +278,15 @@ bool MakcuConnection::sendCommand(const std::string& command)
 
     std::lock_guard<std::mutex> deviceLock(device_mutex_);
     std::lock_guard<std::mutex> lock(write_mutex_);
-    return sendCommandLocked(command);
+    const bool sent = sendCommandLocked(command);
+    if (!sent)
+    {
+        ++write_failure_count_;
+        last_error_ = "MAKCU command write failed";
+    }
+    else
+        last_error_.clear();
+    return sent;
 }
 
 bool MakcuConnection::sendCommandLocked(const std::string& command)
@@ -298,7 +320,13 @@ void MakcuConnection::move(int x, int y)
         has_sent_move_ = true;
         last_move_succeeded_ = sent;
         if (!sent)
+        {
+            ++write_failure_count_;
+            last_error_ = "MAKCU Medius move failed";
             is_open_ = false;
+        }
+        else
+            last_error_.clear();
         if (!sent)
             return;
 
@@ -323,8 +351,15 @@ void MakcuConnection::move(int x, int y)
     const bool sent = device_->mouseMove(static_cast<int32_t>(x), static_cast<int32_t>(y));
     has_sent_move_ = true;
     last_move_succeeded_ = sent;
-    if (!sent && !device_->isConnected())
-        is_open_ = false;
+    if (!sent)
+    {
+        ++write_failure_count_;
+        last_error_ = "MAKCU move failed";
+        if (!device_->isConnected())
+            is_open_ = false;
+    }
+    else
+        last_error_.clear();
     if (!sent)
         return;
 

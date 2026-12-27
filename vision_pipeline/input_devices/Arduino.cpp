@@ -18,6 +18,8 @@ Arduino::Arduino(const std::string& port, unsigned int baud_rate, ArduinoProtoco
     Triggering_active(false),
     zooming_active(false)
 {
+    port_ = port;
+    baud_rate_ = baud_rate;
     try
     {
         serial_.setPort(port);
@@ -27,6 +29,7 @@ Arduino::Arduino(const std::string& port, unsigned int baud_rate, ArduinoProtoco
         if (serial_.isOpen())
         {
             is_open_ = true;
+            has_connected_ = true;
             std::cout << "[Arduino] Connected! PORT: " << port << std::endl;
 
             if (config.arduino_enable_keys || protocol_ == ArduinoProtocol::Teensy41)
@@ -36,33 +39,54 @@ Arduino::Arduino(const std::string& port, unsigned int baud_rate, ArduinoProtoco
         }
         else
         {
+            recordError("Unable to connect to serial port " + port);
             std::cerr << "[Arduino] Unable to connect to the port: " << port << std::endl;
         }
     }
     catch (std::exception& e)
     {
+        recordError(e.what());
         std::cerr << "[Arduino] Error: " << e.what() << std::endl;
     }
+    reconnect_thread_ = std::thread(&Arduino::reconnectThreadFunc, this);
 }
 
 Arduino::~Arduino()
 {
+    reconnect_running_ = false;
+    if (reconnect_thread_.joinable())
+        reconnect_thread_.join();
     listening_ = false;
-    if (serial_.isOpen())
     {
-        try { serial_.close(); }
-        catch (...) {}
+        std::lock_guard<std::mutex> lock(write_mutex_);
+        if (serial_.isOpen())
+        {
+            try { serial_.close(); }
+            catch (...) {}
+        }
+        is_open_ = false;
     }
     if (listening_thread_.joinable())
     {
         listening_thread_.join();
     }
-    is_open_ = false;
 }
 
 bool Arduino::isOpen() const
 {
     return is_open_;
+}
+
+std::string Arduino::lastError() const
+{
+    std::lock_guard<std::mutex> lock(status_mutex_);
+    return last_error_;
+}
+
+void Arduino::recordError(const std::string& error)
+{
+    std::lock_guard<std::mutex> lock(status_mutex_);
+    last_error_ = error;
 }
 
 void Arduino::write(const std::string& data)
@@ -73,11 +97,64 @@ void Arduino::write(const std::string& data)
         try
         {
             serial_.write(data);
+            std::lock_guard<std::mutex> statusLock(status_mutex_);
+            last_error_.clear();
+        }
+        catch (const std::exception& error)
+        {
+            ++write_failure_count_;
+            is_open_ = false;
+            recordError(error.what());
         }
         catch (...)
         {
-
+            ++write_failure_count_;
+            is_open_ = false;
+            recordError("Unknown serial write failure");
         }
+    }
+}
+
+void Arduino::reconnectThreadFunc()
+{
+    while (reconnect_running_)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        if (!reconnect_running_ || is_open_)
+            continue;
+
+        bool connected = false;
+        {
+            std::lock_guard<std::mutex> lock(write_mutex_);
+            try
+            {
+                if (serial_.isOpen())
+                    serial_.close();
+                serial_.setPort(port_);
+                serial_.setBaudrate(baud_rate_);
+                serial_.open();
+                connected = serial_.isOpen();
+            }
+            catch (const std::exception& error)
+            {
+                recordError(error.what());
+            }
+            catch (...)
+            {
+                recordError("Unknown serial reconnect failure");
+            }
+        }
+        if (connected)
+        {
+            is_open_ = true;
+            if (has_connected_)
+                ++reconnect_count_;
+            has_connected_ = true;
+            if (config.arduino_enable_keys || protocol_ == ArduinoProtocol::Teensy41)
+                startListening();
+        }
+        else if (reconnect_running_)
+            recordError("Arduino serial reconnect failed");
     }
 }
 
@@ -91,9 +168,15 @@ std::string Arduino::read()
     {
         result = serial_.readline(65536, "\n");
     }
+    catch (const std::exception& error)
+    {
+        is_open_ = false;
+        recordError(error.what());
+    }
     catch (...)
     {
         is_open_ = false;
+        recordError("Unknown serial read failure");
     }
     return result;
 }
@@ -278,9 +361,16 @@ void Arduino::listeningThreadFunc()
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
         }
+        catch (const std::exception& error)
+        {
+            is_open_ = false;
+            recordError(error.what());
+            break;
+        }
         catch (...)
         {
             is_open_ = false;
+            recordError("Unknown serial listener failure");
             break;
         }
     }

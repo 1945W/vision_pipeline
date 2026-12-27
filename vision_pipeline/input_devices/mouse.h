@@ -26,6 +26,7 @@
 #include <deque>
 #include <random>
 #include <optional>
+#include <cstddef>
 #include <cstdint>
 #include <unordered_map>
 
