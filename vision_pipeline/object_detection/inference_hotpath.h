@@ -2,10 +2,40 @@
 #define INFERENCE_HOTPATH_H
 
 #include <cstdint>
+#include <new>
 #include <opencv2/opencv.hpp>
+#include <type_traits>
 #include <vector>
 
 #include "postProcess.h"
+
+template <typename T, size_t Alignment>
+class InferenceAlignedAllocator
+{
+public:
+    using value_type = T;
+    using is_always_equal = std::true_type;
+
+    InferenceAlignedAllocator() noexcept = default;
+    template <typename U>
+    InferenceAlignedAllocator(const InferenceAlignedAllocator<U, Alignment>&) noexcept {}
+
+    T* allocate(size_t count)
+    {
+        return static_cast<T*>(::operator new(count * sizeof(T), std::align_val_t(Alignment)));
+    }
+
+    void deallocate(T* pointer, size_t) noexcept
+    {
+        ::operator delete(pointer, std::align_val_t(Alignment));
+    }
+};
+
+template <typename T, typename U, size_t Alignment>
+bool operator==(const InferenceAlignedAllocator<T, Alignment>&, const InferenceAlignedAllocator<U, Alignment>&) noexcept
+{
+    return true;
+}
 
 namespace InferenceHotPath
 {

@@ -728,6 +728,20 @@ if(BUILD_TESTING)
     endif()
     add_dependencies(vision_outputs_tests ai)
     add_test(NAME vision_outputs_regressions COMMAND vision_outputs_tests)
+    add_executable(inference_hotpath_tests
+        "${CMAKE_SOURCE_DIR}/tests/inference_hotpath_tests.cpp"
+        "${SRC_DIR}/object_detection/inference_hotpath.cpp"
+        "${SRC_DIR}/object_detection/postProcess.cpp")
+    target_include_directories(inference_hotpath_tests PRIVATE
+        "${SRC_DIR}" "${SRC_DIR}/object_detection" "${vision_pipeline_OPENCV_INCLUDE_DIR}")
+    target_link_libraries(inference_hotpath_tests PRIVATE "${vision_pipeline_OPENCV_LIBRARY}")
+    if(MSVC)
+        set_target_properties(inference_hotpath_tests PROPERTIES
+            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(inference_hotpath_tests PRIVATE /W3 /sdl /permissive- /EHsc)
+    endif()
+    add_test(NAME inference_hotpath_regressions COMMAND inference_hotpath_tests)
+    set_tests_properties(inference_hotpath_regressions PROPERTIES TIMEOUT 30)
     # Exercise the actual canvas with queued ImGui input, without a native
     # window, capture, providers or physical input devices. The optional
     # --benchmark mode also measures the real D3D11 renderer offscreen.

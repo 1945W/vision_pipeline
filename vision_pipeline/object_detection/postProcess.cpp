@@ -226,14 +226,10 @@ void DecodeFeatureMajorPredictions(
     if (!output || rows < classBase + numClasses || cols <= 0 || numClasses <= 0)
         return;
 
-    detections.reserve(detections.size() + 256);
+    detections.reserve(detections.size() + static_cast<size_t>(cols));
 
     for (int i = 0; i < cols; ++i)
     {
-        const float cx = output[0 * cols + i];
-        const float cy = output[1 * cols + i];
-        const float ow = output[2 * cols + i];
-        const float oh = output[3 * cols + i];
         const float objectness = usesObjectness ? output[4 * cols + i] : 1.0f;
 
         float maxClassScore = 0.0f;
@@ -248,12 +244,15 @@ void DecodeFeatureMajorPredictions(
             }
         }
 
+        if (objectness * maxClassScore <= confThreshold)
+            continue;
+
         AddCxcywhDetection(
             detections,
-            cx,
-            cy,
-            ow,
-            oh,
+            output[0 * cols + i],
+            output[1 * cols + i],
+            output[2 * cols + i],
+            output[3 * cols + i],
             objectness * maxClassScore,
             maxClassId,
             scale,
@@ -275,7 +274,7 @@ void DecodePredictionMajorPredictions(
     if (!output || cols < classBase + numClasses || rows <= 0 || numClasses <= 0)
         return;
 
-    detections.reserve(detections.size() + 256);
+    detections.reserve(detections.size() + static_cast<size_t>(rows));
 
     for (int i = 0; i < rows; ++i)
     {
@@ -294,6 +293,9 @@ void DecodePredictionMajorPredictions(
             }
         }
 
+        if (objectness * maxClassScore <= confThreshold)
+            continue;
+
         AddCxcywhDetection(
             detections,
             det[0],
@@ -307,7 +309,7 @@ void DecodePredictionMajorPredictions(
     }
 }
 
-std::vector<Detection> DecodeYoloOutput(
+void DecodeYoloOutput(
     const float* output,
     const std::vector<int64_t>& shape,
     int numClassesHint,

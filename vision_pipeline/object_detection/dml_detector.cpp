@@ -306,6 +306,10 @@ bool DirectMLDetector::tryInitializeModel(
         Ort::TypeInfo input_type_info = newSession.GetInputTypeInfo(0);
         auto input_tensor_info = input_type_info.GetTensorTypeAndShapeInfo();
         std::vector<int64_t> newInputShape = input_tensor_info.GetShape();
+        const auto newInputElementType = input_tensor_info.GetElementType();
+        if (newInputElementType != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT &&
+            newInputElementType != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16)
+            throw std::runtime_error("DML inference supports only FP32 and FP16 model inputs.");
 
         int newModelInputH = -1;
         int newModelInputW = -1;
@@ -342,6 +346,7 @@ bool DirectMLDetector::tryInitializeModel(
             output_name_ptrs.push_back(name.c_str());
 
         input_shape = std::move(newInputShape);
+        input_is_float16 = newInputElementType == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16;
         model_input_h = newModelInputH;
         model_input_w = newModelInputW;
         model_input_static = isStatic;
@@ -351,6 +356,12 @@ bool DirectMLDetector::tryInitializeModel(
         offset_output_index = newOffsetOutputIndex;
         sunpoint_raw_output = newSunpointRawOutput;
         using_directml_provider = useDirectML;
+        input_tensor = Ort::Value{ nullptr };
+        bound_input_shape.clear();
+        io_binding = std::make_unique<Ort::IoBinding>(session);
+        io_binding->ClearBoundOutputs();
+        for (const auto& name : output_names)
+            io_binding->BindOutput(name.c_str(), memory_info);
         model_ready.store(true);
 
         std::cout << "[DML] Model initialized with " << providerLabel
@@ -457,75 +468,7 @@ bool DirectMLDetector::initializeModel(const std::string& model_path)
 
 void DirectMLDetector::preprocessFrameToTensor(const cv::Mat& frame, float* dst, int Object_w, int Object_h)
 {
-    if (!dst || Object_w <= 0 || Object_h <= 0)
-        return;
-
-    const size_t channelSize = static_cast<size_t>(Object_w) * static_cast<size_t>(Object_h);
-    cv::Mat rgbPlanes[3] = {
-        cv::Mat(Object_h, Object_w, CV_32F, dst),
-        cv::Mat(Object_h, Object_w, CV_32F, dst + channelSize),
-        cv::Mat(Object_h, Object_w, CV_32F, dst + channelSize * 2)
-    };
-
-    auto clearTensor = [&]()
-    {
-        rgbPlanes[0].setTo(0.0f);
-        rgbPlanes[1].setTo(0.0f);
-        rgbPlanes[2].setTo(0.0f);
-    };
-
-    if (frame.empty())
-    {
-        clearTensor();
-        return;
-    }
-
-    if (frame.channels() == 1)
-    {
-        cv::Mat grayResized;
-        if (frame.cols != Object_w || frame.rows != Object_h)
-        {
-            cv::resize(frame, preprocessGrayResizeBuffer, cv::Size(Object_w, Object_h), 0, 0, cv::INTER_LINEAR);
-            grayResized = preprocessGrayResizeBuffer;
-        }
-        else
-        {
-            grayResized = frame;
-        }
-
-        grayResized.convertTo(preprocessGrayFloatBuffer, CV_32F, 1.0f / 255.0f);
-        preprocessGrayFloatBuffer.copyTo(rgbPlanes[0]);
-        preprocessGrayFloatBuffer.copyTo(rgbPlanes[1]);
-        preprocessGrayFloatBuffer.copyTo(rgbPlanes[2]);
-        return;
-    }
-
-    cv::Mat bgrFrame;
-    switch (frame.channels())
-    {
-    case 4:
-        cv::cvtColor(frame, preprocessBgrBuffer, cv::COLOR_BGRA2BGR);
-        bgrFrame = preprocessBgrBuffer;
-        break;
-    case 3:
-        bgrFrame = frame;
-        break;
-    default:
-        clearTensor();
-        return;
-    }
-
-    const int blobDimensions[] = { 1, 3, Object_h, Object_w };
-    cv::Mat outputBlob(4, blobDimensions, CV_32F, dst);
-    cv::dnn::blobFromImage(
-        bgrFrame,
-        outputBlob,
-        1.0 / 255.0,
-        cv::Size(Object_w, Object_h),
-        cv::Scalar(),
-        true,
-        false,
-        CV_32F);
+    InferenceHotPath::preprocess(frame, preprocessResizeBuffer, dst, Object_w, Object_h);
 }
 
 std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vector<cv::Mat>& frames, const NodeGraph::Node& settings)
@@ -546,26 +489,48 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
     auto t0 = std::chrono::steady_clock::now();
     const size_t frameTensorSize =
         static_cast<size_t>(3) * static_cast<size_t>(Object_h) * static_cast<size_t>(Object_w);
-    input_tensor_values.resize(batch_size * frameTensorSize);
-
-    for (size_t b = 0; b < batch_size; ++b)
-    {
-        float* dst = input_tensor_values.data() + b * frameTensorSize;
-        preprocessFrameToTensor(frames[b], dst, Object_w, Object_h);
-    }
-    auto t1 = std::chrono::steady_clock::now();
-
+    const size_t tensorElements = batch_size * frameTensorSize;
     std::vector<int64_t> ort_input_shape{
         static_cast<int64_t>(batch_size),
         3,
         static_cast<int64_t>(Object_h),
         static_cast<int64_t>(Object_w)
     };
-    Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
-        memory_info, input_tensor_values.data(), input_tensor_values.size(),
-        ort_input_shape.data(), ort_input_shape.size());
 
-    const char* input_names[] = { input_name.c_str() };
+    if (input_is_float16)
+    {
+        input_tensor_half_values.resize(tensorElements);
+        for (size_t b = 0; b < batch_size; ++b)
+            InferenceHotPath::preprocess(frames[b], preprocessResizeBuffer,
+                input_tensor_half_values.data() + b * frameTensorSize, Object_w, Object_h);
+    }
+    else
+    {
+        input_tensor_values.resize(tensorElements);
+        for (size_t b = 0; b < batch_size; ++b)
+            preprocessFrameToTensor(frames[b], input_tensor_values.data() + b * frameTensorSize, Object_w, Object_h);
+    }
+    auto t1 = std::chrono::steady_clock::now();
+
+    if (bound_input_shape != ort_input_shape)
+    {
+        if (input_is_float16)
+        {
+            input_tensor = Ort::Value::CreateTensor(
+                memory_info, input_tensor_half_values.data(), input_tensor_half_values.size() * sizeof(uint16_t),
+                ort_input_shape.data(), ort_input_shape.size(), ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16);
+        }
+        else
+        {
+            input_tensor = Ort::Value::CreateTensor<float>(
+                memory_info, input_tensor_values.data(), input_tensor_values.size(),
+                ort_input_shape.data(), ort_input_shape.size());
+        }
+        io_binding->ClearBoundInputs();
+        io_binding->BindInput(input_name.c_str(), input_tensor);
+        bound_input_shape = ort_input_shape;
+    }
+
     if (output_name_ptrs.empty())
     {
         std::cerr << "[DirectMLDetector] No output tensors are defined." << std::endl;
@@ -573,9 +538,9 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
     }
 
     auto t2 = std::chrono::steady_clock::now();
-    auto output_tensors = session.Run(Ort::RunOptions{ nullptr },
-        input_names, &input_tensor, 1,
-        output_name_ptrs.data(), output_name_ptrs.size());
+    session.Run(Ort::RunOptions{ nullptr }, *io_binding);
+    io_binding->SynchronizeOutputs();
+    auto output_tensors = io_binding->GetOutputValues();
     auto t3 = std::chrono::steady_clock::now();
 
     std::vector<std::vector<Detection>> batchDetections(batch_size);
@@ -671,7 +636,8 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
         std::vector<Detection> detections;
 
         std::vector<int64_t> shp = { static_cast<int64_t>(rows), static_cast<int64_t>(cols) };
-        detections = postProcessYoloDML(ptr, shp, num_classes, conf_thr, nms_thr, max_detections, &nmsTimeTmp);
+        postProcessYoloDMLInto(ptr, shp, num_classes, conf_thr, nms_thr, max_detections, candidate_buffer, &nmsTimeTmp);
+        detections = candidate_buffer;
 
         if (Object_w != frames[b].cols || Object_h != frames[b].rows)
         {

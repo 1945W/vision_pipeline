@@ -1,5 +1,6 @@
 #include "inference_hotpath.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace

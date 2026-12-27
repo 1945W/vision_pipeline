@@ -13,6 +13,7 @@
 
 #include "postProcess.h"
 #include "nodes/node_graph.h"
+#include "inference_hotpath.h"
 
 class DirectMLDetector
 {
@@ -42,6 +43,8 @@ public:
 private:
     Ort::Env env;
     Ort::Session session{ nullptr };
+    std::unique_ptr<Ort::IoBinding> io_binding;
+    Ort::Value input_tensor{ nullptr };
     Ort::AllocatorWithDefaultOptions allocator;
     std::atomic<bool> model_ready = false;
     bool using_directml_provider = false;
@@ -58,14 +61,16 @@ private:
     int model_input_h = -1;
     int model_input_w = -1;
     bool model_input_static = false;
+    bool input_is_float16 = false;
     int device_id = 0;
     bool cpu_only = false;
     std::string loaded_model_path;
 
-    std::vector<float> input_tensor_values;
-    cv::Mat preprocessBgrBuffer;
-    cv::Mat preprocessGrayResizeBuffer;
-    cv::Mat preprocessGrayFloatBuffer;
+    std::vector<float, InferenceAlignedAllocator<float, 64>> input_tensor_values;
+    std::vector<uint16_t, InferenceAlignedAllocator<uint16_t, 64>> input_tensor_half_values;
+    std::vector<int64_t> bound_input_shape;
+    cv::Mat preprocessResizeBuffer;
+    std::vector<Detection> candidate_buffer;
 
     std::mutex inferenceMutex;
     bool frameReady = false;
