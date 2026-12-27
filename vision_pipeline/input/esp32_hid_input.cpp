@@ -1,4 +1,5 @@
 #include "esp32_hid_input.h"
+#include "runtime/input_state.h"
 
 #include <algorithm>
 #include <array>
@@ -179,7 +180,13 @@ int bound(int value, int lo, int hi) { return std::max(lo, std::min(value, hi));
 
 struct Esp32HidInput::Impl
 {
-    struct Command { int dx, dy; bool down, release; };
+    struct Command
+    {
+        int dx = 0, dy = 0;
+        bool down = false, release = false;
+        Clock::time_point dispatchEnqueuedAt = Clock::now();
+        double captureToControlMs = 0.0;
+    };
     explicit Impl(const Esp32Settings& initial, std::unique_ptr<Esp32SerialTransport> serial)
         : settings(initial), transport(std::move(serial)), worker(&Impl::run, this) {}
     ~Impl() { stop(); }
@@ -192,6 +199,8 @@ struct Esp32HidInput::Impl
             {
                 stopping = true;
                 down = false;
+                state.droppedCommands += commands.size();
+                g_esp32QueueDropped.fetch_add(commands.size());
                 commands.clear();
                 commands.push_back({0, 0, false, true});
             }
@@ -201,17 +210,26 @@ struct Esp32HidInput::Impl
             worker.join();
     }
 
-    bool enqueue(int dx, int dy, bool button, bool release)
+    bool enqueue(int dx, int dy, bool button, bool release, double sampleCaptureToControlMs = 0.0,
+        Clock::time_point dispatchEnqueuedAt = Clock::now())
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (stopping || !state.connected)
             return false;
         if (release)
+        {
+            state.droppedCommands += commands.size();
+            g_esp32QueueDropped.fetch_add(commands.size());
             commands.clear();
+        }
         else if (commands.size() >= 128)
+        {
+            ++state.droppedCommands;
+            ++g_esp32QueueDropped;
             return false;
+        }
         down = button;
-        commands.push_back({dx, dy, button, release});
+        commands.push_back({dx, dy, button, release, dispatchEnqueuedAt, sampleCaptureToControlMs});
         wake.notify_one();
         return true;
     }
@@ -250,6 +268,7 @@ struct Esp32HidInput::Impl
                 received.erase(received.begin());
                 continue;
             }
+
             if (received.size() < 12)
                 break;
             if (checksum(received.data(), 11) != received[11])
@@ -286,6 +305,40 @@ struct Esp32HidInput::Impl
         return acknowledged;
     }
 
+    bool writeFrame(const std::uint8_t* data, std::size_t size, double* writeDurationMs = nullptr)
+    {
+        const auto started = Clock::now();
+        const bool succeeded = transport->write(data, size);
+        const double elapsed = std::chrono::duration<double, std::milli>(
+            Clock::now() - started).count();
+        if (writeDurationMs)
+            *writeDurationMs = elapsed;
+        std::lock_guard<std::mutex> lock(mutex);
+        state.lastWriteMs = elapsed;
+        if (!succeeded)
+        {
+            ++state.writeFailures;
+            state.lastError = "ESP32 serial write failed";
+        }
+        else
+            state.lastError.clear();
+        return succeeded;
+    }
+
+    void reportDispatchCompletion(Clock::time_point dispatchEnqueuedAt,
+        double sampleCaptureToControlMs, double writeDurationMs)
+    {
+        WriteCompletionCallback callback;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            callback = writeCompletionCallback;
+        }
+        if (callback)
+            callback(sampleCaptureToControlMs,
+                std::chrono::duration<double, std::milli>(Clock::now() - dispatchEnqueuedAt).count(),
+                writeDurationMs);
+    }
+
     void disconnect()
     {
         transport->close();
@@ -294,6 +347,8 @@ struct Esp32HidInput::Impl
         state.status = 0;
         state.buttonsMask = 0;
         down = false;
+        state.droppedCommands += commands.size();
+        g_esp32QueueDropped.fetch_add(commands.size());
         commands.clear();
         received.clear();
         outstanding.clear();
@@ -324,7 +379,7 @@ struct Esp32HidInput::Impl
                 if (connected)
                 {
                     const auto release = encode({0, 0, false, true}, current);
-                    transport->write(release.data(), release.size());
+                    writeFrame(release.data(), release.size());
                 }
                 disconnect();
                 serialOpen = false;
@@ -348,6 +403,14 @@ struct Esp32HidInput::Impl
                     serialOpen = true;
                     openedAt = Clock::now();
                     nextHeartbeat = openedAt;
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if (hasConnectedBefore)
+                        ++state.reconnectCount;
+                }
+                else
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    state.lastError = "ESP32 serial open failed";
                 }
             }
             if (serialOpen)
@@ -364,7 +427,7 @@ struct Esp32HidInput::Impl
                     }
                     else if (!stopping && Clock::now() >= nextHeartbeat)
                     {
-                        command = {0, 0, down, false};
+                        command = {0, 0, down, false, Clock::now()};
                         send = true;
                     }
                     shouldStop = stopping && !send;
@@ -380,13 +443,17 @@ struct Esp32HidInput::Impl
                         current.mouseMode = false;
                     }
                     const auto frame = encode(command, current);
-                    if (!transport->write(frame.data(), frame.size()))
+                    double writeDurationMs = 0.0;
+                    if (!writeFrame(frame.data(), frame.size(), &writeDurationMs))
                     {
                         disconnect();
                         serialOpen = false;
                         nextConnect = Clock::now() + 1s;
                         continue;
                     }
+                    if (command.dx != 0 || command.dy != 0)
+                        reportDispatchCompletion(command.dispatchEnqueuedAt,
+                            command.captureToControlMs, writeDurationMs);
                     if (frame[6] & 2)
                     {
                         const auto reused = std::find_if(outstanding.begin(), outstanding.end(),
@@ -412,6 +479,10 @@ struct Esp32HidInput::Impl
                 const int count = transport->read(buffer.data(), buffer.size());
                 if (count < 0 || static_cast<std::size_t>(count) > buffer.size())
                 {
+                    {
+                        std::lock_guard<std::mutex> lock(mutex);
+                        state.lastError = "ESP32 serial read failed";
+                    }
                     disconnect();
                     serialOpen = false;
                     nextConnect = Clock::now() + 1s;
@@ -421,7 +492,7 @@ struct Esp32HidInput::Impl
                 {
                     // Confirm the protocol before sending a release or accepting input.
                     const auto release = encode({0, 0, false, true}, current);
-                    if (!transport->write(release.data(), release.size()))
+                    if (!writeFrame(release.data(), release.size()))
                     {
                         disconnect();
                         serialOpen = false;
@@ -430,6 +501,7 @@ struct Esp32HidInput::Impl
                     }
                     std::lock_guard<std::mutex> lock(mutex);
                     state.connected = true;
+                    hasConnectedBefore = true;
                     connected = true;
                 }
                 Clock::time_point last;
@@ -439,6 +511,10 @@ struct Esp32HidInput::Impl
                 }
                 if (Clock::now() - (last == Clock::time_point{} ? openedAt : last) > 500ms)
                 {
+                    {
+                        std::lock_guard<std::mutex> lock(mutex);
+                        state.lastError = "ESP32 telemetry timed out";
+                    }
                     if (connected)
                     {
                         const auto release = encode({0, 0, false, true}, current);
@@ -466,7 +542,8 @@ struct Esp32HidInput::Impl
     std::deque<Pending> outstanding;
     Clock::time_point lastTelemetry{};
     std::uint8_t sequence = 0;
-    bool down = false, stopping = false, reconnectRequested = false;
+    bool down = false, stopping = false, reconnectRequested = false, hasConnectedBefore = false;
+    WriteCompletionCallback writeCompletionCallback;
     std::thread worker;
 };
 
@@ -476,12 +553,39 @@ Esp32HidInput::Esp32HidInput(const Esp32Settings& settings, std::unique_ptr<Esp3
     : impl_(std::make_unique<Impl>(settings, std::move(transport))) {}
 Esp32HidInput::~Esp32HidInput() = default;
 bool Esp32HidInput::isOpen() const { return telemetry().connected; }
-bool Esp32HidInput::move(int dx, int dy)
+void Esp32HidInput::setWriteCompletionCallback(WriteCompletionCallback callback)
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (impl_->stopping || !impl_->state.connected || impl_->commands.size() >= 128)
+    impl_->writeCompletionCallback = std::move(callback);
+}
+MouseDeviceStatus Esp32HidInput::status() const
+{
+    const auto value = telemetry();
+    return { value.connected, value.reconnectCount, value.writeFailures, value.lastWriteMs,
+        value.queueDepth, value.droppedCommands, value.lastError };
+}
+bool Esp32HidInput::move(int dx, int dy)
+{
+    return move(dx, dy, 0.0, Clock::now());
+}
+bool Esp32HidInput::move(int dx, int dy, double captureToControlMs)
+{
+    return move(dx, dy, captureToControlMs, Clock::now());
+}
+bool Esp32HidInput::move(int dx, int dy, double captureToControlMs,
+    std::chrono::steady_clock::time_point dispatchEnqueuedAt)
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->stopping || !impl_->state.connected)
         return false;
-    impl_->commands.push_back({dx, dy, impl_->down, false});
+    if (impl_->commands.size() >= 128)
+    {
+        ++impl_->state.droppedCommands;
+        ++g_esp32QueueDropped;
+        return false;
+    }
+    impl_->commands.push_back({dx, dy, impl_->down, false, dispatchEnqueuedAt,
+        std::max(0.0, captureToControlMs)});
     impl_->wake.notify_one();
     return true;
 }
@@ -506,7 +610,9 @@ void Esp32HidInput::updateSettings(const Esp32Settings& settings)
 Esp32Telemetry Esp32HidInput::telemetry() const
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->state;
+    auto snapshot = impl_->state;
+    snapshot.queueDepth = impl_->commands.size();
+    return snapshot;
 }
 void Esp32HidInput::reconnect()
 {

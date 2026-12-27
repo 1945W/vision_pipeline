@@ -1,10 +1,13 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <thread>
 #include <vector>
 
+#include "runtime/input_state.h"
 #include "trackerTarget.h"
 
 class MouseThread;
@@ -18,7 +21,8 @@ extern std::mutex g_trackerDebugMutex;
 extern std::vector<TrackDebugInfo> g_trackerDebugTracks;
 extern int g_trackerLockedId;
 extern std::atomic<double> g_inferenceFps;
-extern std::atomic<double> g_endToEndLatencyMs;
+extern std::atomic<double> g_captureToControlMs;
+extern std::atomic<bool> g_latencyIsStale;
 extern std::atomic<double> g_captureStageMs;
 extern std::atomic<double> g_preprocessStageMs;
 extern std::atomic<double> g_inferenceStageMs;

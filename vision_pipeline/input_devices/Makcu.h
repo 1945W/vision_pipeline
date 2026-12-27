@@ -37,6 +37,9 @@ public:
     ~MakcuConnection();
 
     bool isOpen() const;
+    std::uint64_t reconnectCount() const { return reconnect_count_.load(); }
+    std::uint64_t writeFailureCount() const { return write_failure_count_.load(); }
+    std::string lastError() const;
 
     void click(int button);
     void press(int button);
@@ -78,6 +81,10 @@ private:
     std::atomic<bool> has_sent_move_{false};
     std::atomic<bool> last_move_succeeded_{false};
     std::atomic<bool> stop_reconnect_{ false };
+    std::atomic<std::uint64_t> reconnect_count_{ 0 };
+    std::atomic<std::uint64_t> write_failure_count_{ 0 };
+    bool has_connected_ = false;
+    std::string last_error_;
     std::thread reconnect_thread_;
     mutable std::mutex device_mutex_;
     std::mutex write_mutex_;

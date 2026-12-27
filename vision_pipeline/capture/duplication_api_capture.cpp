@@ -332,6 +332,7 @@ DuplicationAPIScreenCapture::DuplicationAPIScreenCapture(int desiredWidth, int d
         &d3dDevice,
         &d3dContext, monitorDevice, monitorDevice_
     );
+    lastError_ = initializationResult_;
     if (FAILED(initializationResult_))
     {
         std::cerr << "[DDA] DDAManager Initialize failed hr=" << FormatHresult(initializationResult_) << std::endl;
@@ -346,6 +347,7 @@ DuplicationAPIScreenCapture::DuplicationAPIScreenCapture(int desiredWidth, int d
     if (!initialized_)
     {
         initializationResult_ = E_FAIL;
+        lastError_ = E_FAIL;
         return;
     }
 #ifdef USE_CUDA
@@ -388,11 +390,13 @@ cv::Mat DuplicationAPIScreenCapture::GetNextFrameCpu()
         hr == DXGI_ERROR_DEVICE_REMOVED ||
         hr == DXGI_ERROR_INVALID_CALL)
     {
+        lastError_ = hr;
         capture_method_changed.store(true);
         return cv::Mat();
     }
     else if (FAILED(hr))
     {
+        lastError_ = hr;
         std::cerr << "[DuplicationAPIScreenCapture] AcquireNextFrame (CPU) failed hr="
             << FormatHresult(hr) << std::endl;
         if (frameCtx.hasAcquiredFrame)
@@ -406,6 +410,7 @@ cv::Mat DuplicationAPIScreenCapture::GetNextFrameCpu()
             m_ddaManager->ReleaseFrame();
         return cv::Mat();
     }
+    lastError_ = S_OK;
 
     const int copyWidth = std::min(regionWidth, std::max(1, screenWidth));
     const int copyHeight = std::min(regionHeight, std::max(1, screenHeight));
@@ -511,6 +516,7 @@ bool DuplicationAPIScreenCapture::GetNextFrameGpu(
         hr == DXGI_ERROR_DEVICE_REMOVED ||
         hr == DXGI_ERROR_INVALID_CALL)
     {
+        lastError_ = hr;
         capture_method_changed.store(true);
         SetGpuCaptureStatus(status, GpuCaptureStatus::DeviceLost);
         if (accumulatedFrames)
@@ -520,6 +526,7 @@ bool DuplicationAPIScreenCapture::GetNextFrameGpu(
     }
     else if (FAILED(hr))
     {
+        lastError_ = hr;
         std::cerr << "[DuplicationAPIScreenCapture] AcquireNextFrame (GPU) failed hr="
             << FormatHresult(hr) << std::endl;
         if (frameCtx.hasAcquiredFrame)
@@ -530,6 +537,7 @@ bool DuplicationAPIScreenCapture::GetNextFrameGpu(
         ResetDdaCaptureFrameInfo(frameInfo);
         return false;
     }
+    lastError_ = S_OK;
 
     if (!frameCtx.texture)
     {

@@ -1,7 +1,9 @@
 #include "esp32_hid_input.h"
+#include "runtime/input_state.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -32,6 +34,9 @@ struct FakeState
     std::deque<std::uint8_t> incoming;
     int opens = 0;
     bool failWrite = false;
+    bool blockWrites = false;
+    bool writeBlocked = false;
+    bool releaseWrites = false;
     bool autoAck = true;
 };
 
@@ -41,7 +46,7 @@ public:
     explicit FakeSerial(std::shared_ptr<FakeState> state) : state_(std::move(state)) {}
     bool open(const std::string&, unsigned int) override
     {
-        std::lock_guard<std::mutex> lock(state_->mutex);
+        std::unique_lock<std::mutex> lock(state_->mutex);
         ++state_->opens;
         state_->cv.notify_all();
         return true;
@@ -59,7 +64,13 @@ public:
     }
     bool write(const std::uint8_t* data, std::size_t size) override
     {
-        std::lock_guard<std::mutex> lock(state_->mutex);
+        std::unique_lock<std::mutex> lock(state_->mutex);
+        if (state_->blockWrites)
+        {
+            state_->writeBlocked = true;
+            state_->cv.notify_all();
+        }
+        state_->cv.wait(lock, [&] { return !state_->blockWrites || state_->releaseWrites; });
         if (state_->failWrite)
         {
             state_->failWrite = false;
@@ -131,14 +142,17 @@ void testProtocol()
     settings.minOutputBoost = 33;
     settings.maxStepClamp = 5;
     settings.burstMs = 251;
+    std::atomic<double> completedDispatchMs{0.0};
     Esp32HidInput input(settings, std::make_unique<FakeSerial>(fake));
     eventually([&] { return input.isOpen(); }, "connection timed out");
+    input.setWriteCompletionCallback([&](double, double elapsedMs, double) { completedDispatchMs = elapsedMs; });
     {
         std::lock_guard<std::mutex> lock(fake->mutex);
         fake->autoAck = false;
     }
     require(!input.hasPhysicalButtonState(), "must preserve system mouse keys");
     require(input.move(100000, -100000), "move rejected");
+    eventually([&] { return completedDispatchMs.load() > 0.0; }, "dispatch completion was not reported");
     Frame movement{};
     eventually([&] { movement = findFrame(fake, 0xff, 0x7f); return movement[0] == 0xaa; }, "move not transmitted");
     require(movement[4] == 1 && movement[5] == 0x80, "negative delta clamp or endianness");
@@ -323,11 +337,42 @@ void testHandshake()
     eventually([&] { return input.isOpen(); }, "manual handshake retry failed");
     input.stop();
 }
+
+void testQueueDropTelemetry()
+{
+    auto fake = std::make_shared<FakeState>();
+    Esp32Settings settings;
+    Esp32HidInput input(settings, std::make_unique<FakeSerial>(fake));
+    eventually([&] { return input.isOpen(); }, "connection timed out");
+    {
+        std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->blockWrites = true;
+    }
+    require(input.move(1, 0), "initial move rejected");
+    eventually([&] {
+        std::lock_guard<std::mutex> lock(fake->mutex);
+        return fake->writeBlocked;
+    }, "worker did not enter blocked write");
+    const auto droppedBefore = g_esp32QueueDropped.load();
+    for (int i = 0; i < 130; ++i)
+        input.move(i + 2, 0);
+    const auto status = input.status();
+    require(status.queueDepth == 128 && status.droppedCommands == 2,
+        "ESP32 command queue did not expose overflow drops and depth");
+    require(g_esp32QueueDropped.load() == droppedBefore + 2,
+        "shared ESP32 overflow counter did not match dropped commands");
+    {
+        std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->releaseWrites = true;
+        fake->cv.notify_all();
+    }
+    input.stop();
+}
 }
 
 int main()
 {
-    try { testProtocol(); testReconnect(); testAcknowledgementsAndStaleConnection(); testDeviceSwitchRelease(); testHandshake(); }
+    try { testProtocol(); testReconnect(); testAcknowledgementsAndStaleConnection(); testDeviceSwitchRelease(); testHandshake(); testQueueDropTelemetry(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "ESP32 backend tests passed\n";
     return 0;

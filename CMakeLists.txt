@@ -13,9 +13,10 @@ if(NOT WIN32)
     find_package(Threads REQUIRED)
     add_executable(esp32_hid_input_tests
         tests/esp32_hid_input_tests.cpp
-        vision_pipeline/input/esp32_hid_input.cpp)
+        vision_pipeline/input/esp32_hid_input.cpp
+        vision_pipeline/runtime/input_state.cpp)
     target_compile_features(esp32_hid_input_tests PRIVATE cxx_std_20)
-    target_include_directories(esp32_hid_input_tests PRIVATE vision_pipeline/input vision_pipeline/input_devices)
+    target_include_directories(esp32_hid_input_tests PRIVATE vision_pipeline vision_pipeline/input vision_pipeline/input_devices)
     target_link_libraries(esp32_hid_input_tests PRIVATE Threads::Threads)
     add_test(NAME esp32_hid_input_regressions COMMAND esp32_hid_input_tests)
     add_executable(esp32_firmware_tests firmware/esp32_s3/tests/firmware_protocol_test.cpp)
@@ -27,6 +28,10 @@ if(NOT WIN32)
     target_include_directories(esp32_firmware_host_tests PRIVATE firmware/esp32_s3/tests/fakes/host firmware/esp32_s3/tests/fakes)
     target_compile_definitions(esp32_firmware_host_tests PRIVATE ENABLE_USB_HOST_VICTRIX)
     add_test(NAME esp32_firmware_host_regressions COMMAND esp32_firmware_host_tests)
+    add_executable(pipeline_diagnostics_tests tests/pipeline_diagnostics_tests.cpp)
+    target_compile_features(pipeline_diagnostics_tests PRIVATE cxx_std_20)
+    target_include_directories(pipeline_diagnostics_tests PRIVATE vision_pipeline)
+    add_test(NAME pipeline_diagnostics_regressions COMMAND pipeline_diagnostics_tests)
     find_package(OpenCV QUIET COMPONENTS core imgproc dnn)
     if(OpenCV_FOUND)
         add_executable(inference_hotpath_tests
@@ -344,6 +349,7 @@ set(vision_pipeline_SOURCES
     "${SRC_DIR}/overlay/draw_stats.cpp"
     "${SRC_DIR}/overlay/Game_overlay.cpp"
     "${SRC_DIR}/overlay/overlay.cpp"
+    "${SRC_DIR}/runtime/input_state.cpp"
     "${SRC_DIR}/runtime/thread_loops_shared.cpp"
     "${SRC_DIR}/runtime/mouse_thread_loop.cpp"
     "${SRC_DIR}/runtime/game_overlay_loop.cpp"
@@ -641,8 +647,9 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(esp32_hid_input_tests
         "${CMAKE_SOURCE_DIR}/tests/esp32_hid_input_tests.cpp"
-        "${SRC_DIR}/input/esp32_hid_input.cpp")
-    target_include_directories(esp32_hid_input_tests PRIVATE "${SRC_DIR}/input" "${SRC_DIR}/input_devices")
+        "${SRC_DIR}/input/esp32_hid_input.cpp"
+        "${SRC_DIR}/runtime/input_state.cpp")
+    target_include_directories(esp32_hid_input_tests PRIVATE "${SRC_DIR}" "${SRC_DIR}/input" "${SRC_DIR}/input_devices")
     target_link_libraries(esp32_hid_input_tests PRIVATE setupapi)
     if(MSVC)
         set_target_properties(esp32_hid_input_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -681,6 +688,7 @@ if(BUILD_TESTING)
         "${CMAKE_SOURCE_DIR}/tests/input_runtime_tests.cpp"
         "${SRC_DIR}/input_devices/mouse.cpp"
         "${SRC_DIR}/input_devices/trackerTarget.cpp"
+        "${SRC_DIR}/runtime/input_state.cpp"
         "${SRC_DIR}/runtime/mouse_thread_loop.cpp"
         "${SRC_DIR}/config/config.cpp"
         "${SRC_DIR}/object_detection/detection_buffer.cpp"
