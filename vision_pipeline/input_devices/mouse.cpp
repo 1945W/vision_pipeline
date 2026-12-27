@@ -383,6 +383,16 @@ void MouseThread::recordMotionCompensationStep(int dx, int dy, double pixelScale
     std::lock_guard<std::mutex> lock(motionCompensationMutex);
     pruneMotionCompensationTrailLocked(now);
     motionCompensationTrail.push_back({ delta.first, delta.second, now });
+    if (cumulativeMotionTrail.empty())
+        cumulativeMotionTrail.push_back({ cumulativeMotionX, cumulativeMotionY, now - std::chrono::steady_clock::duration(1) });
+    cumulativeMotionX += delta.first;
+    cumulativeMotionY += delta.second;
+    cumulativeMotionTrail.push_back({ cumulativeMotionX, cumulativeMotionY, now });
+    while (cumulativeMotionTrail.size() > 256)
+    {
+        cumulativeMotionTruncated = true;
+        cumulativeMotionTrail.pop_front();
+    }
 
     constexpr size_t maxSamples = 512;
     while (motionCompensationTrail.size() > maxSamples)
@@ -417,14 +427,39 @@ std::pair<double, double> MouseThread::getMotionCompensationSince(
     return { x, y };
 }
 
+std::optional<std::pair<double, double>> MouseThread::getCumulativeMotionAt(
+    std::chrono::steady_clock::time_point time) const
+{
+    std::lock_guard<std::mutex> lock(motionCompensationMutex);
+    if (cumulativeMotionTrail.empty()) return std::make_pair(0.0, 0.0);
+    if (time <= cumulativeMotionTrail.front().t)
+    {
+        if (time < cumulativeMotionTrail.front().t && cumulativeMotionTruncated) return std::nullopt;
+        return std::make_pair(cumulativeMotionTrail.front().x, cumulativeMotionTrail.front().y);
+    }
+    for (std::size_t i = 1; i < cumulativeMotionTrail.size(); ++i)
+    {
+        const auto& a = cumulativeMotionTrail[i - 1];
+        const auto& b = cumulativeMotionTrail[i];
+        if (time <= b.t)
+        {
+            const double span = std::chrono::duration<double>(b.t - a.t).count();
+            const double f = span > 0.0 ? std::chrono::duration<double>(time - a.t).count() / span : 1.0;
+            return std::make_pair(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
+        }
+    }
+    return std::make_pair(cumulativeMotionTrail.back().x, cumulativeMotionTrail.back().y);
+}
+
 std::pair<double, double> MouseThread::graphPredict(int nodeKey, double pointX, double pointY,
     std::chrono::steady_clock::time_point observationTime, const NodeGraph::Node& node,
-    double lookahead, bool reset)
+    double lookahead, bool reset, double smoothingHint)
 {
     const auto invalid = std::make_pair(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN());
     if (!std::isfinite(pointX) || !std::isfinite(pointY) || !std::isfinite(lookahead)) return invalid;
     if(observationTime.time_since_epoch().count()==0)observationTime=std::chrono::steady_clock::now();
-    const auto motion=graphEstimateMotion(nodeKey,{pointX,pointY},observationTime,node,reset);
+    NodeGraph::Point point{pointX,pointY};point.trackerSmoothingHint=smoothingHint;
+    const auto motion=graphEstimateMotion(nodeKey,point,observationTime,node,reset);
     const double predictionLead=NodeGraph::parameter(node,"prediction_lead");
     if(predictionLead>0.0)
     {
@@ -469,13 +504,30 @@ NodeGraph::MotionData MouseThread::graphEstimateMotion(int nodeKey,NodeGraph::Po
     settings.velocity_damping = NodeGraph::parameter(node,"kalman_velocity_damping");
     settings.max_velocity = NodeGraph::parameter(node,"kalman_max_velocity");
     settings.warmup_frames = static_cast<int>(NodeGraph::parameter(node,"kalman_warmup_frames"));
+    settings.adaptive_nis_enabled = adaptiveKalmanEnabled;
+    settings.adaptive_nis_gain = adaptiveKalmanGain;
+    const auto smoothing = node.parameters.find("tracking_smoothing");
+    settings.tracker_smoothing_hint = point.trackerSmoothingHint >= 0.0 ? point.trackerSmoothingHint :
+        (smoothing == node.parameters.end() ? trackerSmoothingHint : smoothing->second);
     state.kalman.setSettings(settings);
     if (reset || gap<0 || gap>timeout) state.kalman.reset();
     const double dt = gap>0 ? std::clamp(gap,1.0/500.0,0.25) : currentFrameIntervalSec();
     const auto telemetry=state.kalman.update(point.x,point.y,dt,0);
     state.time=observationTime;state.lookaheadSec=0;
+    state.ready=telemetry.prediction_ready;state.futureReady=telemetry.warmup_remaining==0;
     return {{telemetry.estimate_x,telemetry.estimate_y},{telemetry.velocity_x,telemetry.velocity_y},
         state.kalman.settings().velocity_damping,telemetry.prediction_ready,telemetry.warmup_remaining==0};
+}
+
+NodeGraph::MotionData MouseThread::graphCurrentMotion(int nodeKey) const
+{
+    const auto found = graphPredictionStates.find(nodeKey);
+    if (found == graphPredictionStates.end() || !found->second.kalman.initialized()) return {};
+    const auto& state = found->second;
+    const auto position = state.kalman.position();
+    const auto velocity = state.kalman.velocity();
+    return {{position.first,position.second},{velocity.first,velocity.second},
+        state.kalman.settings().velocity_damping,state.ready,state.futureReady,nodeKey};
 }
 
 std::vector<std::pair<double,double>> MouseThread::graphFuturePositions(int nodeKey,int frames) const
@@ -562,7 +614,7 @@ double MouseThread::graphSpeedCurve(double pointX,double pointY,NodeGraph::Point
 }
 
 NodeGraph::Movement MouseThread::graphMouseDelta(double pointX,double pointY,double speed,
-    NodeGraph::Point center,const NodeGraph::Node& node,int nodeKey,NodeGraph::Point calibration)
+    NodeGraph::Point center,const NodeGraph::Node& node,int nodeKey,NodeGraph::Point calibration,double deadzoneScale)
 {
     NodeGraph::Movement movement;
     const double errorX=pointX-center.x,errorY=pointY-center.y;
@@ -573,8 +625,13 @@ NodeGraph::Movement MouseThread::graphMouseDelta(double pointX,double pointY,dou
         (actionHeight>0.0&&std::abs(errorY)>actionHeight*0.5))
         return movement;
 
-    const double innerRadius=std::max(0.0,NodeGraph::parameter(node,"inner_deadzone_px"));
-    const double outerRadius=std::max(innerRadius,NodeGraph::parameter(node,"outer_deadzone_px"));
+    double innerRadius=std::max(0.0,NodeGraph::parameter(node,"inner_deadzone_px"));
+    double outerRadius=std::max(innerRadius,NodeGraph::parameter(node,"outer_deadzone_px"));
+    if (deadzoneScale != 1.0)
+    {
+        innerRadius *= deadzoneScale;
+        outerRadius = std::max(innerRadius, outerRadius * deadzoneScale);
+    }
     bool& deadzoneLocked=graphDeadzoneLocks[nodeKey>=0?nodeKey:node.id];
     if(deadzoneLocked)
     {

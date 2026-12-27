@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <cctype>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <iterator>
@@ -186,6 +187,7 @@ struct Esp32HidInput::Impl
         bool down = false, release = false;
         Clock::time_point dispatchEnqueuedAt = Clock::now();
         double captureToControlMs = 0.0;
+        bool heartbeat = false;
     };
     explicit Impl(const Esp32Settings& initial, std::unique_ptr<Esp32SerialTransport> serial)
         : settings(initial), transport(std::move(serial)), worker(&Impl::run, this) {}
@@ -238,8 +240,57 @@ struct Esp32HidInput::Impl
     {
         std::array<std::uint8_t, 16> frame{};
         frame[0] = 0xaa; frame[1] = 0x55;
-        const auto dx = static_cast<std::uint16_t>(static_cast<std::int16_t>(bound(command.dx, -32767, 32767)));
-        const auto dy = static_cast<std::uint16_t>(static_cast<std::int16_t>(bound(command.dy, -32767, 32767)));
+        int commandDx = command.dx;
+        int commandDy = command.dy;
+        const bool inverseEnabled = s.smartControlMode && s.smartEsp32InverseEnabled &&
+            !s.mouseMode && !command.release;
+        if (command.release)
+        {
+            resetInverseState();
+        }
+        else if (inverseEnabled && !command.heartbeat)
+        {
+            const auto now = command.dispatchEnqueuedAt;
+            if (haveInverseActivity && now - lastInverseActivity > 140ms)
+                resetInverseState();
+            if (haveZeroHeartbeat)
+            {
+                decayInverseShadowTo(now, s);
+                haveZeroHeartbeat = false;
+            }
+
+            double controlIntervalSec = 0.001;
+            if (haveInverseCommand && now > lastInverseCommand)
+            {
+                controlIntervalSec = std::chrono::duration<double>(now - lastInverseCommand).count();
+            }
+            const int ticks = std::max(1, static_cast<int>(std::lround(controlIntervalSec * 1000.0)));
+            commandDx = inverseAxis(commandDx, emaShadowX, ticks, s);
+            commandDy = inverseAxis(commandDy, emaShadowY, ticks, s);
+            lastInverseCommand = now;
+            haveInverseCommand = true;
+            if (!command.heartbeat)
+            {
+                lastInverseActivity = now;
+                haveInverseActivity = true;
+            }
+        }
+        else if (inverseEnabled && command.heartbeat)
+        {
+            const auto now = command.dispatchEnqueuedAt;
+            if (haveInverseActivity && now - lastInverseActivity > 140ms)
+                resetInverseState();
+            else
+                decayInverseShadowTo(now, s);
+            commandDx = 0;
+            commandDy = 0;
+        }
+        else
+        {
+            resetInverseState();
+        }
+        const auto dx = static_cast<std::uint16_t>(static_cast<std::int16_t>(bound(commandDx, -32767, 32767)));
+        const auto dy = static_cast<std::uint16_t>(static_cast<std::int16_t>(bound(commandDy, -32767, 32767)));
         frame[2] = static_cast<std::uint8_t>(dx); frame[3] = static_cast<std::uint8_t>(dx >> 8);
         frame[4] = static_cast<std::uint8_t>(dy); frame[5] = static_cast<std::uint8_t>(dy >> 8);
         if (!command.release)
@@ -255,6 +306,82 @@ struct Esp32HidInput::Impl
         frame[14] = sequence++;
         frame[15] = checksum(frame.data(), 15);
         return frame;
+    }
+
+    void resetInverseState()
+    {
+        emaShadowX = 0.0;
+        emaShadowY = 0.0;
+        lastInverseCommand = {};
+        lastInverseActivity = {};
+        lastZeroHeartbeatAt = {};
+        haveInverseCommand = false;
+        haveInverseActivity = false;
+        haveZeroHeartbeat = false;
+    }
+
+    void decayInverseShadowTo(Clock::time_point now, const Esp32Settings& s)
+    {
+        if (!haveZeroHeartbeat || now <= lastZeroHeartbeatAt)
+            return;
+        const double intervalSec = std::chrono::duration<double>(now - lastZeroHeartbeatAt).count();
+        const int ticks = static_cast<int>(std::lround(intervalSec * 1000.0));
+        if (ticks <= 0)
+            return;
+        const double alpha = std::clamp(1.0 - bound(s.emaSmoothing, 0, 90) / 100.0,
+            0.05, 1.0);
+        const double residual = std::pow(1.0 - alpha, ticks);
+        emaShadowX *= residual;
+        emaShadowY *= residual;
+        lastZeroHeartbeatAt += std::chrono::milliseconds(ticks);
+    }
+
+    void markInverseHeartbeatSent(const Esp32Settings& s)
+    {
+        if (!s.smartControlMode || !s.smartEsp32InverseEnabled || s.mouseMode)
+            return;
+        lastZeroHeartbeatAt = Clock::now();
+        lastInverseCommand = lastZeroHeartbeatAt;
+        haveZeroHeartbeat = true;
+        haveInverseCommand = true;
+    }
+
+    int inverseAxis(double desired, double& emaShadow, int ticks, const Esp32Settings& s)
+    {
+        const int maxStep = bound(s.maxStepClamp, 10, 127);
+        const int gainPercent = bound(s.stickGain, 10, 250);
+        const int smoothingPercent = bound(s.emaSmoothing, 0, 90);
+        const int curve = bound(s.responseCurve, 0, 2);
+        const int minBoost = bound(s.minOutputBoost, 0, 32);
+        const double desiredClamped = std::clamp(desired, -static_cast<double>(maxStep),
+            static_cast<double>(maxStep));
+        const double alpha = std::clamp(1.0 - smoothingPercent / 100.0, 0.05, 1.0);
+        const double residual = std::pow(1.0 - alpha, ticks);
+        const double u4 = std::clamp((desiredClamped - residual * emaShadow) / (1.0 - residual),
+            -static_cast<double>(maxStep), static_cast<double>(maxStep));
+        emaShadow = desiredClamped;
+
+        double absU3 = std::abs(u4);
+        if (minBoost > 0 && absU3 < 0.5 * minBoost)
+            absU3 = 0.0;
+        else if (minBoost > 0 && absU3 < minBoost)
+            absU3 = minBoost;
+        if (absU3 == 0.0)
+            return 0;
+
+        const double w = std::clamp(absU3 / 127.0, 0.0, 1.0);
+        double magnitude = w;
+        if (curve == 1)
+            magnitude = w * w;
+        else if (curve == 2)
+        {
+            const double regularized = std::clamp(w, 0.015, 0.985);
+            magnitude = 0.5 - std::sin(std::asin(1.0 - 2.0 * regularized) / 3.0);
+        }
+
+        const double gain = std::max(0.10, gainPercent / 100.0);
+        const long displacement = std::lround(std::copysign(127.0 * magnitude / gain, u4));
+        return static_cast<int>(std::clamp(displacement, -32767L, 32767L));
     }
 
     bool parse(const std::uint8_t* data, std::size_t size)
@@ -353,6 +480,7 @@ struct Esp32HidInput::Impl
         received.clear();
         outstanding.clear();
         lastTelemetry = {};
+        resetInverseState();
     }
 
     void run()
@@ -366,13 +494,20 @@ struct Esp32HidInput::Impl
         {
             Esp32Settings current;
             bool connected, shouldStop, forceReconnect;
+            std::uint64_t currentSettingsGeneration;
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 current = settings;
+                currentSettingsGeneration = settingsGeneration;
                 connected = state.connected;
                 shouldStop = stopping;
                 forceReconnect = reconnectRequested;
                 reconnectRequested = false;
+            }
+            if (currentSettingsGeneration != appliedSettingsGeneration)
+            {
+                resetInverseState();
+                appliedSettingsGeneration = currentSettingsGeneration;
             }
             if (forceReconnect && serialOpen)
             {
@@ -428,6 +563,7 @@ struct Esp32HidInput::Impl
                     else if (!stopping && Clock::now() >= nextHeartbeat)
                     {
                         command = {0, 0, down, false, Clock::now()};
+                        command.heartbeat = true;
                         send = true;
                     }
                     shouldStop = stopping && !send;
@@ -451,6 +587,8 @@ struct Esp32HidInput::Impl
                         nextConnect = Clock::now() + 1s;
                         continue;
                     }
+                    if (command.heartbeat)
+                        markInverseHeartbeatSent(current);
                     if (command.dx != 0 || command.dy != 0)
                         reportDispatchCompletion(command.dispatchEnqueuedAt,
                             command.captureToControlMs, writeDurationMs);
@@ -543,6 +681,13 @@ struct Esp32HidInput::Impl
     Clock::time_point lastTelemetry{};
     std::uint8_t sequence = 0;
     bool down = false, stopping = false, reconnectRequested = false, hasConnectedBefore = false;
+    std::uint64_t settingsGeneration = 0;
+    std::uint64_t appliedSettingsGeneration = 0;
+    double emaShadowX = 0.0, emaShadowY = 0.0;
+    Clock::time_point lastInverseCommand{}, lastInverseActivity{};
+    Clock::time_point lastZeroHeartbeatAt{};
+    bool haveInverseCommand = false, haveInverseActivity = false;
+    bool haveZeroHeartbeat = false;
     WriteCompletionCallback writeCompletionCallback;
     std::thread worker;
 };
@@ -605,6 +750,7 @@ void Esp32HidInput::updateSettings(const Esp32Settings& settings)
     if (settings.port != impl_->settings.port || settings.baudRate != impl_->settings.baudRate)
         impl_->reconnectRequested = true;
     impl_->settings = settings;
+    ++impl_->settingsGeneration;
     impl_->wake.notify_one();
 }
 Esp32Telemetry Esp32HidInput::telemetry() const

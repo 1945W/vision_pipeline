@@ -70,7 +70,16 @@ enum class NodeKind
     AppendPoint, MergePoints, PointAt, PredictPath, PointTrail, ReroutePoints, RerouteDrawing, GetPoints, SetPoints, GetDrawing, SetDrawing, RerouteDrawingStyle, GetDrawingStyle, SetDrawingStyle, Count,
     Float = Number, RerouteFloat = RerouteNumber
 };
-struct Point { double x = 0.0; double y = 0.0; };
+struct Point
+{
+    double x = 0.0;
+    double y = 0.0;
+    // Optional runtime-only provenance for a point derived from motion.
+    double motionVelocityX = 0.0, motionVelocityY = 0.0;
+    int motionSource = 0;
+    bool motionReady = false;
+    double trackerSmoothingHint = -1.0;
+};
 struct CalibrationData
 {
     Point degreesPerPixel,countsPerDegree,pixelsPerCount;
@@ -87,6 +96,7 @@ struct MotionData
     Point position,velocity;
     double damping=0;
     bool ready=false,futureReady=false;
+    int sourceKey=0;
 };
 Point projectPoint(Point position,Point velocity,double seconds,double damping,bool ready=true);
 struct MonitorInfo

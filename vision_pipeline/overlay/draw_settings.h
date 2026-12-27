@@ -4,6 +4,7 @@
 void draw_model_export();
 void ModelExport_Shutdown();
 void draw_input_device();
+void Overlay_UpdateEsp32Settings();
 void draw_buttons();
 void draw_overlay();
 void draw_system();

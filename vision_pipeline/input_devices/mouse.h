@@ -81,9 +81,13 @@ private:
         std::chrono::steady_clock::time_point time{};
         tracking::trackingKalman2D kalman;
         double lookaheadSec = 0.0;
+        bool ready = false, futureReady = false;
     };
     std::unordered_map<int, PredictionNodeState> graphPredictionStates;
     std::unordered_map<int, bool> graphDeadzoneLocks;
+    bool adaptiveKalmanEnabled = false;
+    double adaptiveKalmanGain = 0.35;
+    double trackerSmoothingHint = 0.0;
 
     void moveWorkerLoop();
     void queueMove(int dx, int dy, double pixelScaleX = 0.0, double pixelScaleY = 0.0);
@@ -151,6 +155,9 @@ private:
 
     mutable std::mutex motionCompensationMutex;
     std::deque<MotionCompensationSample> motionCompensationTrail;
+    std::deque<MotionCompensationSample> cumulativeMotionTrail;
+    double cumulativeMotionX = 0.0, cumulativeMotionY = 0.0;
+    bool cumulativeMotionTruncated = false;
     void recordMotionCompensationStep(int dx, int dy, double pixelScaleX = 0.0, double pixelScaleY = 0.0);
     void pruneMotionCompensationTrailLocked(const std::chrono::steady_clock::time_point& now);
 
@@ -161,6 +168,8 @@ public:
     void setCaptureResolution(int resolution);
     void setDetectionGeneration(std::uint64_t generation) { detectionGeneration = generation; }
     void setCaptureToControlMs(double latencyMs) { captureToControlMs.store(std::max(0.0, latencyMs)); }
+    void setAdaptiveKalmanSettings(bool enabled, double gain, double smoothing)
+    { adaptiveKalmanEnabled = enabled; adaptiveKalmanGain = gain; trackerSmoothingHint = smoothing; }
     void requestStop();
     void stop();
 
@@ -168,12 +177,12 @@ public:
     double graphSpeedCurve(double pointX, double pointY, NodeGraph::Point center, double maximumDistance, const NodeGraph::Node& node);
     NodeGraph::Movement graphMouseDelta(double pointX, double pointY, double speed,
         NodeGraph::Point center, const NodeGraph::Node& node, int nodeKey = -1,
-        NodeGraph::Point calibration = {});
+        NodeGraph::Point calibration = {}, double deadzoneScale = 1.0);
     NodeGraph::Movement graphWindMotion(int nodeKey, const NodeGraph::Movement& movement,
         const NodeGraph::Node& node);
     std::pair<double, double> graphPredict(int nodeKey, double pointX, double pointY,
         std::chrono::steady_clock::time_point observationTime, const NodeGraph::Node& node,
-        double lookahead, bool reset);
+        double lookahead, bool reset, double smoothingHint = -1.0);
     NodeGraph::MotionData graphEstimateMotion(int nodeKey,NodeGraph::Point point,
         std::chrono::steady_clock::time_point observationTime,const NodeGraph::Node& node,bool reset);
     std::vector<std::pair<double,double>> graphFuturePositions(int nodeKey, int frames) const;
@@ -192,6 +201,9 @@ public:
     std::vector<std::pair<double, double>> getWindDebugTrail();
     std::pair<double, double> getMotionCompensationSince(
         std::chrono::steady_clock::time_point since) const;
+    std::optional<std::pair<double, double>> getCumulativeMotionAt(
+        std::chrono::steady_clock::time_point time) const;
+    NodeGraph::MotionData graphCurrentMotion(int nodeKey) const;
 
     void setMouseInput(IMouseInput* newMouseInput);
 

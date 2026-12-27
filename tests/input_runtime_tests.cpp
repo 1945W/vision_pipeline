@@ -1385,6 +1385,23 @@ void trackingControllerGatesAndDecelerates()
     require(!mouse->graphMouseDelta(171,160,1,center,node).steps.empty(),
         "Deadzone lock was not released beyond the outer threshold");
 }
+void smartDynamicDeadzonePreservesHysteresis()
+{
+    auto mouse=makeMouse(nullptr);
+    auto node=NodeGraph::defaultNode(NodeGraph::NodeKind::MouseDelta,1);
+    node.parameters["inner_deadzone_px"]=5;node.parameters["outer_deadzone_px"]=10;
+    const NodeGraph::Point center{160,160}, calibration{1,1};
+    require(mouse->graphMouseDelta(164,160,1,center,node,1,calibration).steps.empty(),
+        "Stationary target did not lock");
+    require(mouse->graphMouseDelta(164,160,1,center,node,1,calibration).steps.empty(),
+        "Stationary target escaped hysteresis");
+    require(!mouse->graphMouseDelta(164,160,1,center,node,1,calibration,0.35).steps.empty(),
+        "Moving target did not escape the scaled outer deadzone");
+    require(mouse->graphMouseDelta(161,160,1,center,node,1,calibration,0.35).steps.empty(),
+        "Scaled inner deadzone did not lock");
+    require(mouse->graphMouseDelta(162,160,1,center,node,1,calibration,0.35).steps.empty(),
+        "Scaled hysteresis did not remain locked");
+}
 void applicationReloadPreservesGraphSettings()
 {
     resetFixture();Config current=config;current.capture_method="duplication_api";current.ai_model="graph.onnx";current.capture_fps=91;current.arduino_port="COM4";
@@ -1549,6 +1566,7 @@ int main()
         { "tracker confidence hysteresis", trackerConfidenceHysteresisRetainsOnlyTheLockedTrack },
         { "tracking smoothing and deadzone", trackingSmoothingAndDeadzoneApplyToSelectedPoints },
         { "action zone and progressive deceleration", trackingControllerGatesAndDecelerates },
+        { "smart dynamic deadzone hysteresis", smartDynamicDeadzonePreservesHysteresis },
         { "application reload preserves graph settings", applicationReloadPreservesGraphSettings },
         { "physical key nodes reject synthetic feedback", physicalKeyNodesRejectInjectedMouseButtons },
         { "idle stop and device lifetime", idleStopAndDeviceLifetime },
@@ -1560,6 +1578,7 @@ int main()
         { "split mouse conversion preserves precision", splitMouseConversionMatchesCombined },
         { "X/Y ratio scales vertical movement", xyRatioScalesOnlyVerticalMovement },
         { "configuration profiles persist independently", configProfilesPersistIndependently },
+        { "smart config persistence", smartConfigPersistence },
         { "ESP32 configuration persists and restores", esp32SettingsPersistAndRestore },
         { "configuration backup and restore", configBackupAndRestore },
         { "configuration backend persists", configBackendPersists },
