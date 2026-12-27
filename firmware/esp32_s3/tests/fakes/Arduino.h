@@ -36,4 +36,3 @@ T constrain(T value, L low, H high) {
   if (value > high) return static_cast<T>(high);
   return value;
 }
-
