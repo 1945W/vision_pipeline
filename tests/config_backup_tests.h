@@ -8,6 +8,53 @@
 #include <stdexcept>
 #include <string>
 
+inline void configSmartControlPersists()
+{
+    namespace fs = std::filesystem;
+    const auto directory = fs::path("config_smart_control_test_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directory(directory);
+    struct Cleanup
+    {
+        fs::path path;
+        ~Cleanup() { std::error_code error; fs::remove_all(path, error); }
+    } cleanup{directory};
+    auto check = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    const auto path = directory / "config.ini";
+    Config settings{};
+    const auto defaults = [&] {
+        return !settings.smart_control_mode && settings.smart_actuator_delay_ms == 22.0f &&
+            settings.smart_velocity_feedforward == 0.85f && settings.smart_error_damping == 0.15f &&
+            settings.smart_kalman_nis_gain == 0.35f && settings.smart_esp32_inverse_curve;
+    };
+    check(defaults() && settings.loadConfig(path.string()) && defaults(), "Smart control defaults are incorrect");
+    { std::ofstream file(path); file << "capture_fps = 60\n"; }
+    settings.smart_control_mode = true;
+    settings.smart_esp32_inverse_curve = false;
+    check(settings.loadConfig(path.string()) && defaults(), "Old config did not receive smart control defaults");
+    settings.smart_control_mode = true;
+    settings.smart_actuator_delay_ms = 57.125f;
+    settings.smart_velocity_feedforward = 1.375f;
+    settings.smart_error_damping = 0.625f;
+    settings.smart_kalman_nis_gain = 1.125f;
+    settings.smart_esp32_inverse_curve = false;
+    check(settings.saveConfig() && settings.loadConfig(path.string()) &&
+        settings.smart_control_mode && settings.smart_actuator_delay_ms == 57.125f &&
+        settings.smart_velocity_feedforward == 1.375f && settings.smart_error_damping == 0.625f &&
+        settings.smart_kalman_nis_gain == 1.125f && !settings.smart_esp32_inverse_curve,
+        "Smart control settings did not round-trip");
+    {
+        std::ofstream file(path);
+        file << "smart_actuator_delay_ms = -1\nsmart_velocity_feedforward = 3\n"
+                "smart_error_damping = -2\nsmart_kalman_nis_gain = 4\n";
+    }
+    check(settings.loadConfig(path.string()) && settings.smart_actuator_delay_ms == 0.0f &&
+        settings.smart_velocity_feedforward == 2.0f && settings.smart_error_damping == 0.0f &&
+        settings.smart_kalman_nis_gain == 2.0f, "Smart control bounds were not enforced");
+}
+
 inline void configBackupAndRestore()
 {
     namespace fs = std::filesystem;

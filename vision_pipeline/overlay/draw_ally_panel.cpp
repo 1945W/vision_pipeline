@@ -656,7 +656,7 @@ void draw_ally_page(AllyPage page)
     ImGui::EndChild();
     }
 
-    if (show(AllyPage::Tracking) && searchMatches(searchQuery, {"tracking", "speed", "action", "deceleration", "lock", "deadzone", "prediction", "smoothing", "fov", "sensitivity", "target", "anchor", "stickiness", "наведение", "скорость", "зона", "прогноз", "сглаживание", "чувствительность", "цель"}))
+    if (show(AllyPage::Tracking) && searchMatches(searchQuery, {"tracking", "speed", "action", "deceleration", "lock", "deadzone", "prediction", "smoothing", "fov", "sensitivity", "target", "anchor", "stickiness", "smart control", "feedforward", "delay", "kalman", "умный режим", "наведение", "скорость", "зона", "прогноз", "сглаживание", "чувствительность", "цель"}))
     {
     ImGui::BeginChild("##tracking_speed_card", ImVec2(columnWidth, 0.0f),
         ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
@@ -667,6 +667,35 @@ void draw_ally_page(AllyPage page)
         configChanged = graphChanged = true;
     ImGui::Separator();
     ImGui::TextUnformatted(tr("Sensitivity", "Чувствительность"));
+    if (ImGui::Checkbox(tr("Smart Control Mode", "Умный режим"), &config.smart_control_mode))
+    {
+        configChanged = true;
+        Overlay_UpdateEsp32Settings();
+    }
+    if (config.smart_control_mode)
+    {
+        ImGui::TextUnformatted(tr("Actuator + Render Delay (ms)", "Задержка привода и рендеринга (мс)"));
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::SliderFloat("##smartActuatorDelay", &config.smart_actuator_delay_ms, 0.0f, 150.0f, "%.1f"))
+            configChanged = true;
+        ImGui::TextUnformatted(tr("Velocity Feedforward (Kff)", "Компенсация скорости (Kff)"));
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::SliderFloat("##smartVelocityFeedforward", &config.smart_velocity_feedforward, 0.0f, 2.0f, "%.2f"))
+            configChanged = true;
+        ImGui::TextUnformatted(tr("Camera-Compensated Damping (Kd)", "Демпфирование с учётом камеры (Kd)"));
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::SliderFloat("##smartErrorDamping", &config.smart_error_damping, 0.0f, 1.0f, "%.2f"))
+            configChanged = true;
+        ImGui::TextUnformatted(tr("Adaptive Kalman NIS Gain", "Адаптивное усиление Калмана NIS"));
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::SliderFloat("##smartKalmanNisGain", &config.smart_kalman_nis_gain, 0.0f, 2.0f, "%.2f"))
+            configChanged = true;
+        if (ImGui::Checkbox(tr("ESP32 Inverse Stick Curve & EMA", "Обратная кривая стика и EMA ESP32"), &config.smart_esp32_inverse_curve))
+        {
+            configChanged = true;
+            Overlay_UpdateEsp32Settings();
+        }
+    }
     ImGui::TextUnformatted(tr("Horizontal FOV", "Горизонтальный FOV"));
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::SliderInt("##fovX", &config.fovX, 1, 179))

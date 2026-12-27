@@ -23,6 +23,8 @@ struct Esp32Settings
     int burstMs = 40;
     int activationButton = 1;
     bool autoReconnect = true;
+    bool smartControlMode = false;
+    bool smartEsp32InverseCurve = true;
 };
 
 struct Esp32Telemetry

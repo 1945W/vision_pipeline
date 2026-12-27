@@ -103,21 +103,24 @@ void mouseThreadFunction(MouseThread& mouseThread)
         NodeGraph::Point output;
         std::int64_t version = -1;
         double effectiveLookaheadSec = 0.0;
+        NodeGraph::Point camera;
     };
     std::unordered_map<int, PredictionCache> predictionCache;
-    struct MotionCache {NodeGraph::Point input;NodeGraph::MotionData output;std::int64_t version=-1;};
+    struct MotionCache {NodeGraph::Point input;NodeGraph::MotionData output;std::int64_t version=-1;NodeGraph::Point camera;};
     std::unordered_map<int,MotionCache> motionCache;
     struct ControllerMotionState
     {
         NodeGraph::Point previous;
         NodeGraph::Point filteredVelocity;
         bool initialized = false;
+        std::chrono::steady_clock::time_point controlTime{};
     };
     std::unordered_map<int, ControllerMotionState> controllerMotion;
     double observationDelaySeconds=0;
     std::unordered_map<int, NodeGraph::Movement> windCache;
     bool inputWasCaptured = false;
     double StabilizationRemainder = 0.0;
+    bool previousSmartMode = false;
 
     auto resetSelections = [&]() {
         StabilizationRemainder = 0.0;
@@ -143,12 +146,23 @@ void mouseThreadFunction(MouseThread& mouseThread)
 
         bool hasNewDetection = false;
         int detectionResolution = 0;
+        MouseThread::SmartSettings smart;
         bool pausedNow = false;
         std::uint64_t observationGeneration = controlGeneration;
 
         {
             std::lock_guard<std::mutex> cfgLock(configMutex);
             detectionResolution = config.detection_resolution;
+            smart.enabled = config.smart_control_mode;
+            smart.actuatorDelayMs = config.smart_actuator_delay_ms;
+            smart.velocityFeedforward = config.smart_velocity_feedforward;
+            smart.errorDamping = config.smart_error_damping;
+            smart.kalmanNisGain = config.smart_kalman_nis_gain;
+        }
+        if(smart.enabled!=previousSmartMode)
+        {
+            resetSelections();
+            previousSmartMode=smart.enabled;
         }
 
         const bool trackingingNow = trackinging.load();
@@ -261,6 +275,24 @@ void mouseThreadFunction(MouseThread& mouseThread)
         context.detections = detections;
         if(hasNewDetection)observationDelaySeconds=std::clamp(std::chrono::duration<double>(std::chrono::steady_clock::now()-detectionTimestamp).count(),0.0,0.35);
         context.observationDelaySeconds=observationDelaySeconds;
+        const auto smartDelay=std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double,std::milli>(std::clamp(smart.actuatorDelayMs,0.0,150.0)));
+        const auto cameraNow=smart.enabled?mouseThread.dispatchedPositionAt(std::chrono::steady_clock::now()-smartDelay):NodeGraph::Point{};
+        const auto compensate=[&](NodeGraph::Point point) {
+            if(smart.enabled)
+            {
+                if(point.cameraCompensated)return point;
+                const auto observed=mouseThread.dispatchedPositionAt(detectionTimestamp-smartDelay);
+                point.cameraX=cameraNow.x-observed.x;point.cameraY=cameraNow.y-observed.y;
+                point.x-=point.cameraX;point.y-=point.cameraY;point.cameraCompensated=true;
+            }
+            else
+            {
+                const auto delta=mouseThread.getMotionCompensationSince(detectionTimestamp);
+                point.x-=delta.first;point.y-=delta.second;
+            }
+            return point;
+        };
 
         context.selectObject = [&](int nodeKey,const NodeGraph::DetectionStream& stream,bool lockObject,const NodeGraph::Node& node) {
             NodeGraph::ObjectData selected;
@@ -383,6 +415,7 @@ void mouseThreadFunction(MouseThread& mouseThread)
             {
                 const auto& Object=*state.Object;
                 selected.point={Object.pivotX,Object.pivotY};
+                if(smart.enabled)selected.point.smoothingHint=settings.trackingSmoothing;
                 selected.x=Object.x;selected.y=Object.y;selected.width=Object.w;selected.height=Object.h;
                 selected.valid=state.observed||state.moveEligible;selected.observed=state.observed;
                 selected.fresh=hasNewDetection&&state.moveEligible;selected.classId=Object.classId;
@@ -393,8 +426,7 @@ void mouseThreadFunction(MouseThread& mouseThread)
                 selected.pointPrepared=settings.applyOffsets;
                 if(node.kind==NodeGraph::NodeKind::Object&&NodeGraph::parameter(node,"legacy_camera_compensation")!=0)
                 {
-                    const auto delta=mouseThread.getMotionCompensationSince(detectionTimestamp);
-                    selected.point.x-=delta.first;selected.point.y-=delta.second;
+                    selected.point=compensate(selected.point);
                 }
                 const NodeGraph::Point center{stream->width*0.5,stream->height*0.5};
                 if(settings.targetDeadzone>0.0&&
@@ -414,19 +446,25 @@ void mouseThreadFunction(MouseThread& mouseThread)
             const auto cached=predictionCache.find(nodeKey);
             if(lastVersion>=0&&(cached==predictionCache.end()||cached->second.version!=lastVersion))
             {
-                auto predicted=mouseThread.graphPredict(nodeKey,point.x,point.y,detectionTimestamp,node,lookahead,reset);
-                predictionCache[nodeKey]={point,{predicted.first,predicted.second},lastVersion,lookahead};
+                auto predicted=mouseThread.graphPredict(nodeKey,point,detectionTimestamp,node,lookahead,reset,smart);
+                predictionCache[nodeKey]={point,predicted,lastVersion,lookahead,cameraNow};
                 if(NodeGraph::parameter(node,"draw_futurePositions")!=0)
                     mouseThread.storeFuturePositions(mouseThread.graphFuturePositions(nodeKey,static_cast<int>(NodeGraph::parameter(node,"prediction_futurePositions"))));
             }
             else if(reset)
             {
                 predictionCache.erase(nodeKey);
-                mouseThread.graphPredict(nodeKey,point.x,point.y,detectionTimestamp,node,lookahead,true);
+                mouseThread.graphPredict(nodeKey,point,detectionTimestamp,node,lookahead,true,smart);
             }
             const auto found=predictionCache.find(nodeKey);
-            return found==predictionCache.end()?point:NodeGraph::Point{
-                point.x+found->second.output.x-found->second.input.x,
+            if(found==predictionCache.end())return point;
+            if(smart.enabled)
+            {
+                auto result=found->second.output;
+                result.x-=cameraNow.x-found->second.camera.x;result.y-=cameraNow.y-found->second.camera.y;
+                return result;
+            }
+            return NodeGraph::Point{point.x+found->second.output.x-found->second.input.x,
                 point.y+found->second.output.y-found->second.input.y};
         };
         context.speedCurve = [&](NodeGraph::Point point,NodeGraph::Point center,double maximumDistance,const NodeGraph::Node& node) {
@@ -434,11 +472,14 @@ void mouseThreadFunction(MouseThread& mouseThread)
         };
         context.estimateMotion=[&](int key,NodeGraph::Point point,const NodeGraph::Node& node,bool reset){
             const auto cached=motionCache.find(key);
-            if(lastVersion>=0&&(cached==motionCache.end()||cached->second.version!=lastVersion))motionCache[key]={point,mouseThread.graphEstimateMotion(key,point,detectionTimestamp,node,reset),lastVersion};
-            else if(reset){motionCache.erase(key);mouseThread.graphEstimateMotion(key,point,detectionTimestamp,node,true);}
+            if(lastVersion>=0&&(cached==motionCache.end()||cached->second.version!=lastVersion))motionCache[key]={point,mouseThread.graphEstimateMotion(key,point,detectionTimestamp,node,reset,smart),lastVersion,cameraNow};
+            else if(reset){motionCache.erase(key);mouseThread.graphEstimateMotion(key,point,detectionTimestamp,node,true,smart);}
             const auto found=motionCache.find(key);
             if(found==motionCache.end())return NodeGraph::MotionData{point,{},NodeGraph::parameter(node,"kalman_velocity_damping"),false,false};
-            auto motion=found->second.output;motion.position.x+=point.x-found->second.input.x;motion.position.y+=point.y-found->second.input.y;return motion;
+            auto motion=found->second.output;
+            if(smart.enabled){motion.position.x-=cameraNow.x-found->second.camera.x;motion.position.y-=cameraNow.y-found->second.camera.y;}
+            else {motion.position.x+=point.x-found->second.input.x;motion.position.y+=point.y-found->second.input.y;}
+            return motion;
         };
         context.futureTrail=[&](const NodeGraph::MotionData& motion,double seconds,const NodeGraph::Node& node){
             if(!hasNewDetection)return;
@@ -468,6 +509,19 @@ void mouseThreadFunction(MouseThread& mouseThread)
             }
             auto movement=mouseThread.graphMouseDelta(point.x,point.y,speed,center,node,nodeKey,calibration);
             if(!movement.hasPreciseCounts)return movement;
+            if(smart.enabled)
+            {
+                const auto now=std::chrono::steady_clock::now();
+                const double dt=state.controlTime.time_since_epoch().count()==0?
+                    trackerFrameIntervalSec(captureFps.load()):std::chrono::duration<double>(now-state.controlTime).count();
+                if(hasNewDetection)state.controlTime=now;
+                const double fps=static_cast<double>(captureFps.load());
+                const double factor=fps>30.0?30.0/fps:1.0;
+                const NodeGraph::Point velocity=point.targetVelocityValid?
+                    NodeGraph::Point{point.targetVelocityX,point.targetVelocityY}:NodeGraph::Point{};
+                return NodeGraph::applySmartController(std::move(movement),velocity,mouseThread.dispatchedVelocity(),
+                    dt,smart.velocityFeedforward,smart.errorDamping,factor);
+            }
             const double damping=std::clamp(NodeGraph::parameter(node,"damping_factor"),0.0,1.0);
             if(damping<=0.0)return movement;
             double stepX=movement.preciseCounts.x*movement.pixelScaleX-
@@ -500,8 +554,7 @@ void mouseThreadFunction(MouseThread& mouseThread)
             return found==windCache.end()?NodeGraph::Movement{}:found->second;
         };
         context.motionCompensation = [&](NodeGraph::Point point) {
-            const auto delta=mouseThread.getMotionCompensationSince(detectionTimestamp);
-            return NodeGraph::Point{point.x-delta.first,point.y-delta.second};
+            return compensate(point);
         };
         context.keyDown = GraphInput::keyDown;
         context.draw=[&](int key,const NodeGraph::Drawing& drawing,NodeGraph::Point size,const NodeGraph::Node& node){

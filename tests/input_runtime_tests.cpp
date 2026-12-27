@@ -1030,6 +1030,143 @@ void graphApplyDoesNotResurrectExpiredObject()
         "Reapplying graph must not relabel old detections as current Objects");
 }
 
+void smartKalmanNisAdaptsOnManeuverAndMatchesNominal()
+{
+    using namespace tracking;
+    trackingKalmanSettings settings;
+    settings.warmup_frames = 0;
+    settings.velocity_damping = 0.0;
+    settings.adaptive_nis_enabled = true;
+    const double dt = 0.1;
+
+    // The second observation exercises the shared 2D NIS; its velocity
+    // covariance growth affects the gain of the third observation.
+    for (double hint : { 0.0, 1.0 })
+    for (double gain : { 0.0, 0.35, 1000.0 })
+    for (double alpha : { 0.0, 0.25, 1.0 })
+    {
+        settings.tracker_smoothing_hint = hint;
+        settings.adaptive_nis_gain = gain;
+        settings.adaptive_nis_ema_alpha = alpha;
+        trackingKalman2D filter;
+        filter.setSettings(settings);
+        filter.update(0, 0, dt, 0);
+        filter.update(1, 80, dt, 0);
+        const auto actual = filter.update(3, 70, dt, 0);
+
+        const double r = settings.measurement_noise;
+        const double qv = settings.process_noise_velocity;
+        const double a = r + dt * dt * qv + settings.process_noise_position * dt;
+        const double b = dt * qv;
+        const double s = a + r;
+        const double nis = (1.0 + 80.0 * 80.0) / s;
+        const double ema = (1.0 - alpha) * 2.0 + alpha * nis;
+        const double threshold = 2.5 / (1.0 + 0.5 * hint);
+        const double multiplier = std::clamp(1.0 + gain * std::max(0.0, ema - threshold), 1.0, 50000.0 / qv);
+        const double p00 = (1.0 - a / s) * a;
+        const double p01 = (1.0 - a / s) * b;
+        const double p10 = b - b / s * a;
+        const double p11 = qv + qv * multiplier * dt - b / s * b;
+        const double nextP00 = p00 + dt * (p01 + p10 + dt * p11) + settings.process_noise_position * dt;
+        const double nextGain = nextP00 / (nextP00 + r);
+        const double predictedX = a / s + b / s * dt;
+        const double predictedY = 80.0 * predictedX;
+        require(std::abs(actual.estimate_x - (predictedX + nextGain * (3.0 - predictedX))) < 1e-10 &&
+            std::abs(actual.estimate_y - (predictedY + nextGain * (70.0 - predictedY))) < 1e-10,
+            "Adaptive Kalman must use shared 2D NIS, EMA, smoothing threshold, and capped velocity noise");
+    }
+
+    // Below threshold, adaptive and legacy paths must remain nominal.
+    settings.adaptive_nis_gain = 0.35;
+    settings.adaptive_nis_ema_alpha = 0.25;
+    settings.tracker_smoothing_hint = 0.0;
+    trackingKalman2D adaptive, legacy;
+    adaptive.setSettings(settings);
+    settings.adaptive_nis_enabled = false;
+    legacy.setSettings(settings);
+    for (int i = 0; i < 30; ++i)
+    {
+        const auto a = adaptive.update(i * 0.01, -i * 0.02, dt, 0.2);
+        const auto b = legacy.update(i * 0.01, -i * 0.02, dt, 0.2);
+        require(a.estimate_x == b.estimate_x && a.estimate_y == b.estimate_y &&
+            a.velocity_x == b.velocity_x && a.velocity_y == b.velocity_y &&
+            a.predicted_x == b.predicted_x && a.predicted_y == b.predicted_y,
+            "Below-threshold NIS must preserve nominal Kalman output");
+    }
+
+    settings.adaptive_nis_enabled = true;
+    settings.measurement_noise = 1e-4;
+    settings.process_noise_position = 1e-4;
+    settings.process_noise_velocity = 50000.0;
+    adaptive.setSettings(settings);
+    adaptive.reset();
+    for (int i = 0; i < 2000; ++i)
+    {
+        const auto result = adaptive.update(i % 2 ? 20000 : -20000, i % 3 ? 10000 : -10000,
+            i % 2 ? 0.0001 : 0.25, 0.2);
+        require(std::isfinite(result.estimate_x) && std::isfinite(result.estimate_y) &&
+            std::isfinite(result.velocity_x) && std::isfinite(result.velocity_y) &&
+            std::abs(result.velocity_x) <= settings.max_velocity && std::abs(result.velocity_y) <= settings.max_velocity,
+            "Adaptive covariance must remain finite and respect velocity limits");
+    }
+}
+
+void smartControlModeTogglePreservesLegacyBehavior()
+{
+    using namespace tracking;
+    trackingKalmanSettings settings;
+    settings.warmup_frames = 0;
+    trackingKalman2D toggled, fresh;
+    settings.adaptive_nis_enabled = true;
+    toggled.setSettings(settings);
+    toggled.update(0, 0, 0.1, 0);
+    toggled.update(100, 200, 0.1, 0);
+    toggled.reset();
+    fresh.setSettings(settings);
+    for (int i = 0; i < 5; ++i)
+    {
+        const auto a = toggled.update(i * 3, i * -5, 0.1, 0.2);
+        const auto b = fresh.update(i * 3, i * -5, 0.1, 0.2);
+        require(a.estimate_x == b.estimate_x && a.velocity_y == b.velocity_y,
+            "Reset must clear adaptive NIS history");
+    }
+    settings.adaptive_nis_enabled = false;
+    toggled.setSettings(settings);
+    fresh.setSettings(settings);
+    for (int i = 0; i < 5; ++i)
+    {
+        const auto a = toggled.update(300 - i * 2, i * 10, 0.1, 0.2);
+        const auto b = fresh.update(300 - i * 2, i * 10, 0.1, 0.2);
+        require(a.estimate_x == b.estimate_x && a.velocity_y == b.velocity_y,
+            "Disabling adaptive NIS must resume legacy updates");
+    }
+    // Both filters retain identical covariance with zero adaptation, while
+    // only one has accumulated large NIS history.
+    trackingKalman2D history, noHistory;
+    settings.adaptive_nis_enabled = true;
+    settings.adaptive_nis_gain = 0.0;
+    history.setSettings(settings);
+    settings.adaptive_nis_enabled = false;
+    noHistory.setSettings(settings);
+    for (int i = 0; i < 4; ++i)
+    {
+        history.update(i % 2 ? 300 : -300, 0, 0.1, 0);
+        noHistory.update(i % 2 ? 300 : -300, 0, 0.1, 0);
+    }
+    history.setSettings(settings);
+    settings.adaptive_nis_enabled = true;
+    settings.adaptive_nis_gain = 0.35;
+    history.setSettings(settings);
+    noHistory.setSettings(settings);
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto a = history.update(0, 0, 0.1, 0);
+        const auto b = noHistory.update(0, 0, 0.1, 0);
+        require(a.estimate_x == b.estimate_x && a.velocity_x == b.velocity_x,
+            "Re-enabling adaptive NIS must start with nominal history");
+    }
+}
+
 void modularPredictionMatchesOriginalFilter()
 {
     using namespace NodeGraph;
@@ -1508,6 +1645,7 @@ int main()
         { "configuration profiles persist independently", configProfilesPersistIndependently },
         { "ESP32 configuration persists and restores", esp32SettingsPersistAndRestore },
         { "configuration backup and restore", configBackupAndRestore },
+        { "smart control configuration persists", configSmartControlPersists },
         { "configuration backend persists", configBackendPersists },
         { "configuration baseline survives autosaves", configBaselineSurvivesAutosaves },
         { "failed configuration save preserves backup", configFailedSavePreservesBackup },
@@ -1534,6 +1672,8 @@ int main()
         { "explicit scope node controls Triggering", explicitScopeNodeControlsTriggering },
         { "graph apply keeps expired Object invalid", graphApplyDoesNotResurrectExpiredObject },
         { "prediction nodes keep independent state", predictionNodesKeepIndependentState }
+        ,{ "smart Kalman NIS adapts on maneuver and matches nominal", smartKalmanNisAdaptsOnManeuverAndMatchesNominal }
+        ,{ "smart control toggle preserves legacy behavior", smartControlModeTogglePreservesLegacyBehavior }
         ,{ "modular prediction preserves original filter", modularPredictionMatchesOriginalFilter }
         ,{ "node profiles ignore global tuning", nodeProfilesIgnoreGlobalTuning }
         ,{ "queue cancel keeps other wind state", cancelingtrackingQueueKeepsOtherWindState }

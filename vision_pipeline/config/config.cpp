@@ -209,6 +209,13 @@ bool Config::loadConfigInternal(const std::string& filename, bool strict)
         minSpeedMultiplier = 0.5f;
         maxSpeedMultiplier = 0.5f;
 
+        smart_control_mode = false;
+        smart_actuator_delay_ms = 22.0f;
+        smart_velocity_feedforward = 0.85f;
+        smart_error_damping = 0.15f;
+        smart_kalman_nis_gain = 0.35f;
+        smart_esp32_inverse_curve = true;
+
         predictionInterval = 0.01f;
         prediction_futurePositions = 20;
         draw_futurePositions = true;
@@ -605,6 +612,17 @@ bool Config::loadConfigInternal(const std::string& filename, bool strict)
     minSpeedMultiplier = (float)get_double("minSpeedMultiplier", 0.5);
     maxSpeedMultiplier = (float)get_double("maxSpeedMultiplier", 0.5);
 
+    smart_control_mode = get_bool("smart_control_mode", false);
+    smart_actuator_delay_ms = (float)get_double("smart_actuator_delay_ms", 22.0);
+    smart_velocity_feedforward = (float)get_double("smart_velocity_feedforward", 0.85);
+    smart_error_damping = (float)get_double("smart_error_damping", 0.15);
+    smart_kalman_nis_gain = (float)get_double("smart_kalman_nis_gain", 0.35);
+    smart_esp32_inverse_curve = get_bool("smart_esp32_inverse_curve", true);
+    smart_actuator_delay_ms = std::clamp(std::isfinite(smart_actuator_delay_ms) ? smart_actuator_delay_ms : 22.0f, 0.0f, 150.0f);
+    smart_velocity_feedforward = std::clamp(std::isfinite(smart_velocity_feedforward) ? smart_velocity_feedforward : 0.85f, 0.0f, 2.0f);
+    smart_error_damping = std::clamp(std::isfinite(smart_error_damping) ? smart_error_damping : 0.15f, 0.0f, 1.0f);
+    smart_kalman_nis_gain = std::clamp(std::isfinite(smart_kalman_nis_gain) ? smart_kalman_nis_gain : 0.35f, 0.0f, 2.0f);
+
     predictionInterval = (float)get_double("predictionInterval", 0.01);
     prediction_futurePositions = get_long("prediction_futurePositions", 20);
     draw_futurePositions = get_bool("draw_futurePositions", true);
@@ -932,6 +950,14 @@ bool Config::saveConfig(const std::string& filename)
         << "fovY = " << fovY << "\n"
         << "minSpeedMultiplier = " << minSpeedMultiplier << "\n"
         << "maxSpeedMultiplier = " << maxSpeedMultiplier << "\n"
+
+        << "smart_control_mode = " << (smart_control_mode ? "true" : "false") << "\n"
+        << std::fixed << std::setprecision(std::numeric_limits<float>::max_digits10)
+        << "smart_actuator_delay_ms = " << std::clamp(std::isfinite(smart_actuator_delay_ms) ? smart_actuator_delay_ms : 22.0f, 0.0f, 150.0f) << "\n"
+        << "smart_velocity_feedforward = " << std::clamp(std::isfinite(smart_velocity_feedforward) ? smart_velocity_feedforward : 0.85f, 0.0f, 2.0f) << "\n"
+        << "smart_error_damping = " << std::clamp(std::isfinite(smart_error_damping) ? smart_error_damping : 0.15f, 0.0f, 1.0f) << "\n"
+        << "smart_kalman_nis_gain = " << std::clamp(std::isfinite(smart_kalman_nis_gain) ? smart_kalman_nis_gain : 0.35f, 0.0f, 2.0f) << "\n"
+        << "smart_esp32_inverse_curve = " << (smart_esp32_inverse_curve ? "true" : "false") << "\n"
 
         << std::fixed << std::setprecision(2)
         << "predictionInterval = " << predictionInterval << "\n"
