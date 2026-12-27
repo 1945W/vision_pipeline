@@ -3,6 +3,7 @@
 #include <winsock2.h>
 #include <Windows.h>
 #include <shellapi.h>
+#include <commdlg.h>
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -14,18 +15,252 @@
 #include "include/other_tools.h"
 #include "kmbox_net/picture.h"
 #include "modules/makcu/include/serialport.h"
+#include "input/esp32_hid_input.h"
+
+namespace
+{
+Esp32Settings esp32SettingsFromConfig()
+{
+    Esp32Settings settings;
+    settings.port = config.esp32_com_port;
+    settings.baudRate = static_cast<unsigned int>(config.esp32_baud_rate);
+    settings.mouseMode = config.esp32_mouse_mode;
+    settings.stickDeadzone = config.esp32_stick_deadzone;
+    settings.stickGain = config.esp32_stick_gain;
+    settings.emaSmoothing = config.esp32_ema_smoothing;
+    settings.responseCurve = config.esp32_response_curve;
+    settings.minOutputBoost = config.esp32_min_output_boost;
+    settings.maxStepClamp = config.esp32_max_step_clamp;
+    settings.rapidFire = config.esp32_rapid_fire;
+    settings.burstMs = config.esp32_burst_ms;
+    settings.activationButton = config.esp32_activation_button;
+    settings.autoReconnect = config.esp32_auto_reconnect;
+    return settings;
+}
+
+void drawEsp32Radar(const Esp32Telemetry& telemetry)
+{
+    const float side = std::min(160.0f, ImGui::GetContentRegionAvail().x);
+    if (side < 20.0f)
+        return;
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const ImVec2 center(pos.x + side * 0.5f, pos.y + side * 0.5f);
+    const float radius = side * 0.46f;
+    ImGui::Dummy(ImVec2(side, side));
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddCircleFilled(center, radius, IM_COL32(23, 25, 29, 255));
+    draw->AddCircle(center, radius, IM_COL32(108, 116, 128, 200));
+    draw->AddCircle(center, radius * 0.5f, IM_COL32(75, 81, 92, 160));
+    draw->AddLine(ImVec2(center.x - radius, center.y), ImVec2(center.x + radius, center.y), IM_COL32(75, 81, 92, 160));
+    draw->AddLine(ImVec2(center.x, center.y - radius), ImVec2(center.x, center.y + radius), IM_COL32(75, 81, 92, 160));
+    if (telemetry.connected)
+    {
+        const auto point = [center, radius](int x, int y)
+        {
+            const float scale = radius * 0.70f / 127.0f;
+            return ImVec2(center.x + std::clamp(x, -127, 127) * scale,
+                          center.y + std::clamp(y, -127, 127) * scale);
+        };
+        draw->AddCircleFilled(point(telemetry.physRx, telemetry.physRy), 5.0f, IM_COL32(96, 205, 255, 255));
+        draw->AddCircleFilled(point(telemetry.outRx, telemetry.outRy), 3.0f, IM_COL32(255, 190, 85, 255));
+    }
+}
+
+void drawEsp32ButtonPills(const Esp32Telemetry& telemetry)
+{
+    const char* names[] = { "LT", "RT", "LB", "RB", "A", "B", "X", "Y" };
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    float rowWidth = 0.0f;
+    const float available = ImGui::GetContentRegionAvail().x;
+    for (int i = 0; i < IM_ARRAYSIZE(names); ++i)
+    {
+        const ImVec2 textSize = ImGui::CalcTextSize(names[i]);
+        const float width = textSize.x + 20.0f;
+        const float height = textSize.y + 10.0f;
+        if (rowWidth > 0.0f && rowWidth + spacing + width <= available)
+        {
+            ImGui::SameLine();
+            rowWidth += spacing;
+        }
+        else
+            rowWidth = 0.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(width, height));
+        const bool active = telemetry.connected && (telemetry.buttonsMask & (1u << i)) != 0;
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + height),
+            active ? IM_COL32(45, 145, 190, 255) : IM_COL32(48, 51, 56, 255), height * 0.5f);
+        draw->AddText(ImVec2(pos.x + 10.0f, pos.y + 5.0f),
+            active ? IM_COL32(255, 255, 255, 255) : IM_COL32(155, 159, 166, 255), names[i]);
+        rowWidth += width;
+    }
+}
+
+void drawEsp32Settings()
+{
+    const bool russian = config.language == "Русский";
+    const auto tr = [russian](const char* en, const char* ru) { return russian ? ru : en; };
+    bool changed = false;
+
+    std::vector<std::string> ports = { "Auto" };
+    for (int i = 1; i <= 16; ++i)
+        ports.push_back("COM" + std::to_string(i));
+    if (std::find(ports.begin(), ports.end(), config.esp32_com_port) == ports.end())
+        ports.push_back(config.esp32_com_port);
+    std::vector<const char*> portItems;
+    for (const auto& port : ports)
+        portItems.push_back(port.c_str());
+    int portIndex = static_cast<int>(std::find(ports.begin(), ports.end(), config.esp32_com_port) - ports.begin());
+    if (OverlayUI::ComboRow(tr("ESP32 COM port", "COM-порт ESP32"), &portIndex, portItems.data(), static_cast<int>(portItems.size())))
+    {
+        config.esp32_com_port = ports[portIndex];
+        changed = true;
+    }
+    std::vector<int> baudValues = { 115200, 230400, 460800, 921600, 1000000, 2000000 };
+    if (std::find(baudValues.begin(), baudValues.end(), config.esp32_baud_rate) == baudValues.end())
+        baudValues.push_back(config.esp32_baud_rate);
+    std::vector<std::string> baudText;
+    for (int baud : baudValues)
+        baudText.push_back(std::to_string(baud));
+    std::vector<const char*> baudLabels;
+    for (const auto& text : baudText)
+        baudLabels.push_back(text.c_str());
+    int baudIndex = static_cast<int>(std::find(baudValues.begin(), baudValues.end(), config.esp32_baud_rate) - baudValues.begin());
+    if (OverlayUI::ComboRow(tr("ESP32 baud rate", "Скорость ESP32"), &baudIndex, baudLabels.data(), static_cast<int>(baudLabels.size())))
+    {
+        config.esp32_baud_rate = baudValues[baudIndex];
+        changed = true;
+    }
+    const char* modes[] = { tr("Gamepad", "Геймпад"), tr("Mouse", "Мышь") };
+    int mode = config.esp32_mouse_mode ? 1 : 0;
+    if (OverlayUI::ComboRow(tr("Output mode", "Режим вывода"), &mode, modes, IM_ARRAYSIZE(modes)))
+    {
+        config.esp32_mouse_mode = mode == 1;
+        changed = true;
+    }
+    changed |= OverlayUI::SliderIntRow(tr("Stick deadzone", "Мёртвая зона стика"), &config.esp32_stick_deadzone, 0, 30);
+    changed |= OverlayUI::SliderIntRow(tr("Stick gain", "Усиление стика"), &config.esp32_stick_gain, 10, 250);
+    changed |= OverlayUI::SliderIntRow(tr("EMA smoothing", "Сглаживание EMA"), &config.esp32_ema_smoothing, 0, 90);
+    const char* curves[] = { tr("Linear", "Линейная"), tr("Micro boost", "Микроусиление"), tr("S-curve", "S-кривая") };
+    changed |= OverlayUI::ComboRow(tr("Response curve", "Кривая отклика"), &config.esp32_response_curve, curves, IM_ARRAYSIZE(curves));
+    changed |= OverlayUI::SliderIntRow(tr("Minimum output boost", "Мин. усиление выхода"), &config.esp32_min_output_boost, 0, 32);
+    changed |= OverlayUI::SliderIntRow(tr("Maximum step", "Максимальный шаг"), &config.esp32_max_step_clamp, 10, 127);
+    changed |= OverlayUI::CheckboxRow(tr("Rapid fire", "Быстрая стрельба"), &config.esp32_rapid_fire);
+    changed |= OverlayUI::SliderIntRow(tr("Burst duration (ms)", "Длительность серии (мс)"), &config.esp32_burst_ms, 10, 250);
+    const char* buttons[] = { tr("None", "Нет"), "LT", "RT", "LB", "RB", "A", "B", "X", "Y" };
+    changed |= OverlayUI::ComboRow(tr("Activation button", "Кнопка активации"), &config.esp32_activation_button, buttons, IM_ARRAYSIZE(buttons));
+    changed |= OverlayUI::CheckboxRow(tr("Auto reconnect", "Автоподключение"), &config.esp32_auto_reconnect);
+
+    if (changed)
+    {
+        OverlayConfig_MarkDirty();
+        std::lock_guard<std::mutex> lock(inputDevicesMutex);
+        if (auto* device = dynamic_cast<Esp32HidInput*>(activeMouseInputOwner.get()))
+            device->updateSettings(esp32SettingsFromConfig());
+    }
+    Esp32Telemetry telemetry;
+    {
+        std::lock_guard<std::mutex> lock(inputDevicesMutex);
+        if (auto* device = dynamic_cast<Esp32HidInput*>(activeMouseInputOwner.get()))
+            telemetry = device->telemetry();
+    }
+    if (OverlayUI::ButtonRow(tr("ESP32 connection", "Подключение ESP32"), tr("Reconnect", "Переподключить"), "esp32_reconnect"))
+    {
+        std::lock_guard<std::mutex> lock(inputDevicesMutex);
+        if (auto* device = dynamic_cast<Esp32HidInput*>(activeMouseInputOwner.get()))
+            device->reconnect();
+        else
+            input_method_changed.store(true);
+    }
+
+    static int testResult = 0;
+    if (!telemetry.connected)
+        testResult = 0;
+    ImGui::BeginDisabled(!telemetry.connected);
+    if (OverlayUI::ButtonRow(tr("ESP32 movement", "Движение ESP32"), tr("Test Move", "Проверить движение"), "esp32_test_move"))
+    {
+        std::lock_guard<std::mutex> lock(inputDevicesMutex);
+        auto* device = dynamic_cast<Esp32HidInput*>(activeMouseInputOwner.get());
+        testResult = device && device->move(15, 0) ? 1 : -1;
+    }
+    ImGui::EndDisabled();
+    if (testResult == 1)
+        ImGui::TextUnformatted(tr("Test move queued.", "Тестовое движение поставлено в очередь."));
+    else if (testResult == -1)
+        ImGui::TextUnformatted(tr("Test move could not be queued.", "Не удалось поставить движение в очередь."));
+
+    static int exportResult = 0;
+    if (OverlayUI::ButtonRow(tr("ESP32 sketch", "Скетч ESP32"), tr("Export sketch", "Экспорт скетча"), "esp32_export"))
+    {
+        wchar_t source[32768] = {};
+        const DWORD length = GetModuleFileNameW(nullptr, source, static_cast<DWORD>(IM_ARRAYSIZE(source)));
+        wchar_t destination[32768] = L"esp32_s3_bridge.ino";
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.lpstrFilter = L"Arduino sketch (*.ino)\0*.ino\0\0";
+        dialog.lpstrFile = destination;
+        dialog.nMaxFile = static_cast<DWORD>(IM_ARRAYSIZE(destination));
+        dialog.lpstrDefExt = L"ino";
+        dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (GetSaveFileNameW(&dialog))
+        {
+            std::wstring sourcePath;
+            if (length > 0 && length < IM_ARRAYSIZE(source))
+            {
+                sourcePath.assign(source, length);
+                const auto slash = sourcePath.find_last_of(L"\\/");
+                if (slash != std::wstring::npos)
+                    sourcePath.resize(slash + 1);
+                else
+                    sourcePath.clear();
+                sourcePath += L"firmware\\esp32_s3\\esp32_s3_bridge.ino";
+            }
+            exportResult = !sourcePath.empty() && CopyFileW(sourcePath.c_str(), destination, FALSE) ? 1 : -1;
+        }
+    }
+    if (exportResult == 1)
+        ImGui::TextUnformatted(tr("Sketch exported.", "Скетч экспортирован."));
+    else if (exportResult == -1)
+        ImGui::TextWrapped("%s", tr("Export failed. Check that firmware/esp32_s3/esp32_s3_bridge.ino is next to the executable.", "Ошибка экспорта. Проверьте наличие firmware/esp32_s3/esp32_s3_bridge.ino рядом с программой."));
+
+    ImGui::Separator();
+    ImGui::TextUnformatted(tr("Live telemetry", "Мониторинг в реальном времени"));
+    ImGui::Text("%s: %s", tr("ESP32", "ESP32"), telemetry.connected ? tr("Connected", "Подключено") : tr("Disconnected", "Отключено"));
+    ImGui::Text("%s: %s", tr("Victrix USB", "Victrix USB"), !telemetry.connected ? tr("Unknown", "Неизвестно") :
+        (telemetry.status & 2) ? tr("Connected", "Подключено") : tr("Disconnected", "Отключено"));
+    ImGui::TextUnformatted(tr("Stick radar", "Радар стика"));
+    drawEsp32Radar(telemetry);
+    ImGui::TextColored(ImVec4(0.38f, 0.80f, 1.0f, 1.0f), "%s", tr("Physical", "Физический"));
+    ImGui::SameLine();
+    ImGui::TextColored(ImVec4(1.0f, 0.74f, 0.33f, 1.0f), "%s", tr("Output", "Выход"));
+    ImGui::TextUnformatted(tr("Buttons", "Кнопки"));
+    drawEsp32ButtonPills(telemetry);
+    if (telemetry.connected)
+    {
+        ImGui::Text("%s: %u", tr("Status", "Состояние"), static_cast<unsigned>(telemetry.status));
+        ImGui::Text("%s: 0x%02X", tr("Buttons", "Кнопки"), static_cast<unsigned>(telemetry.buttonsMask));
+        ImGui::Text("%s: %d, %d", tr("Physical stick", "Физический стик"), telemetry.physRx, telemetry.physRy);
+        ImGui::Text("%s: %d, %d", tr("Output", "Выход"), telemetry.outRx, telemetry.outRy);
+        ImGui::Text("%s: %u µs", tr("Loop", "Цикл"), static_cast<unsigned>(telemetry.loopUs));
+        ImGui::Text("%s: %u", tr("ACK sequence", "Номер ACK"), static_cast<unsigned>(telemetry.ackSeq));
+        ImGui::Text("%s: %.1f ms", tr("Round-trip time", "Время отклика"), telemetry.rttMs);
+        ImGui::Text("%s: %llu", tr("CRC errors", "Ошибки CRC"), static_cast<unsigned long long>(telemetry.crcErrors));
+        ImGui::Text("%s: %llu", tr("Dropped frames", "Потерянные кадры"), static_cast<unsigned long long>(telemetry.droppedFrames));
+    }
+}
+}
 
 void draw_input_device()
 {
     if (OverlayUI::BeginSection("Input Method", "mouse_section_input_method"))
     {
-        std::vector<std::string> input_methods = { "WIN32", "GHUB", "RAZER", "ARDUINO", "RP2350", "TEENSY41", "TEENSY41_HID", "KMBOX_NET", "KMBOX_A", "MAKCU" };
+        std::vector<std::string> input_methods = { "WIN32", "GHUB", "RAZER", "ARDUINO", "RP2350", "TEENSY41", "TEENSY41_HID", "ESP32", "KMBOX_NET", "KMBOX_A", "MAKCU" };
 
         std::vector<const char*> method_items;
         method_items.reserve(input_methods.size());
         for (const auto& item : input_methods)
         {
-            method_items.push_back(item.c_str());
+            method_items.push_back(item == "ESP32" ? "ESP32-S3 Bridge v2.1 (Experimental)" : item.c_str());
         }
 
         int input_method_index = 0;
@@ -50,7 +285,11 @@ void draw_input_device()
             }
         }
 
-        if (config.input_method == "ARDUINO" || config.input_method == "TEENSY41")
+        if (config.input_method == "ESP32")
+        {
+            drawEsp32Settings();
+        }
+        else if (config.input_method == "ARDUINO" || config.input_method == "TEENSY41")
         {
             if (arduinoSerial)
             {

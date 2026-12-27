@@ -5,7 +5,29 @@ project(vision_pipeline LANGUAGES C CXX)
 add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 
 if(NOT WIN32)
-    message(FATAL_ERROR "vision_pipeline currently supports Windows builds only.")
+    option(vision_pipeline_PORTABLE_ESP32_TESTS "Build only the portable ESP32 bridge tests" OFF)
+    if(NOT vision_pipeline_PORTABLE_ESP32_TESTS)
+        message(FATAL_ERROR "vision_pipeline currently supports Windows builds only.")
+    endif()
+    include(CTest)
+    find_package(Threads REQUIRED)
+    add_executable(esp32_hid_input_tests
+        tests/esp32_hid_input_tests.cpp
+        vision_pipeline/input/esp32_hid_input.cpp)
+    target_compile_features(esp32_hid_input_tests PRIVATE cxx_std_20)
+    target_include_directories(esp32_hid_input_tests PRIVATE vision_pipeline/input vision_pipeline/input_devices)
+    target_link_libraries(esp32_hid_input_tests PRIVATE Threads::Threads)
+    add_test(NAME esp32_hid_input_regressions COMMAND esp32_hid_input_tests)
+    add_executable(esp32_firmware_tests firmware/esp32_s3/tests/firmware_protocol_test.cpp)
+    target_compile_features(esp32_firmware_tests PRIVATE cxx_std_20)
+    target_include_directories(esp32_firmware_tests PRIVATE firmware/esp32_s3/tests/fakes)
+    add_test(NAME esp32_firmware_regressions COMMAND esp32_firmware_tests)
+    add_executable(esp32_firmware_host_tests firmware/esp32_s3/tests/firmware_protocol_test.cpp)
+    target_compile_features(esp32_firmware_host_tests PRIVATE cxx_std_20)
+    target_include_directories(esp32_firmware_host_tests PRIVATE firmware/esp32_s3/tests/fakes/host firmware/esp32_s3/tests/fakes)
+    target_compile_definitions(esp32_firmware_host_tests PRIVATE ENABLE_USB_HOST_VICTRIX)
+    add_test(NAME esp32_firmware_host_regressions COMMAND esp32_firmware_host_tests)
+    return()
 endif()
 
 if(NOT CMAKE_GENERATOR MATCHES "^Ninja")
@@ -276,6 +298,7 @@ set(vision_pipeline_SOURCES
     "${SRC_DIR}/input_devices/kmbox_net/kmboxNet.cpp"
     "${SRC_DIR}/input_devices/Makcu.cpp"
     "${SRC_DIR}/input_devices/MouseInput.cpp"
+    "${SRC_DIR}/input/esp32_hid_input.cpp"
     "${SRC_DIR}/input_devices/mouse.cpp"
     "${SRC_DIR}/input_devices/rzctl.cpp"
     "${SRC_DIR}/input_devices/Teensy41RawHid.cpp"
@@ -357,6 +380,12 @@ if(MSVC)
 endif()
 
 add_executable(ai ${vision_pipeline_SOURCES})
+add_custom_command(TARGET ai POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:ai>/firmware/esp32_s3"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/firmware/esp32_s3/esp32_s3_bridge.ino"
+        "$<TARGET_FILE_DIR:ai>/firmware/esp32_s3/esp32_s3_bridge.ino"
+    VERBATIM)
 foreach(_mcp_configuration IN LISTS CMAKE_CONFIGURATION_TYPES)
     configure_file("${CMAKE_SOURCE_DIR}/tools/workflow_mcp.py" "${CMAKE_CURRENT_BINARY_DIR}/${_mcp_configuration}/workflow_mcp.py" COPYONLY)
 endforeach()
@@ -591,6 +620,31 @@ message(STATUS "C++/WinRT include: ${vision_pipeline_CPPWINRT_INCLUDE_DIR}")
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(esp32_hid_input_tests
+        "${CMAKE_SOURCE_DIR}/tests/esp32_hid_input_tests.cpp"
+        "${SRC_DIR}/input/esp32_hid_input.cpp")
+    target_include_directories(esp32_hid_input_tests PRIVATE "${SRC_DIR}/input" "${SRC_DIR}/input_devices")
+    target_link_libraries(esp32_hid_input_tests PRIVATE setupapi)
+    if(MSVC)
+        set_target_properties(esp32_hid_input_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(esp32_hid_input_tests PRIVATE /W3 /permissive- /EHsc)
+    endif()
+    add_test(NAME esp32_hid_input_regressions COMMAND esp32_hid_input_tests)
+    add_executable(esp32_firmware_tests "${CMAKE_SOURCE_DIR}/firmware/esp32_s3/tests/firmware_protocol_test.cpp")
+    target_include_directories(esp32_firmware_tests PRIVATE "${CMAKE_SOURCE_DIR}/firmware/esp32_s3/tests/fakes")
+    if(MSVC)
+        set_target_properties(esp32_firmware_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(esp32_firmware_tests PRIVATE /W3 /permissive- /EHsc)
+    endif()
+    add_test(NAME esp32_firmware_regressions COMMAND esp32_firmware_tests)
+    add_executable(esp32_firmware_host_tests "${CMAKE_SOURCE_DIR}/firmware/esp32_s3/tests/firmware_protocol_test.cpp")
+    target_include_directories(esp32_firmware_host_tests PRIVATE "${CMAKE_SOURCE_DIR}/firmware/esp32_s3/tests/fakes/host" "${CMAKE_SOURCE_DIR}/firmware/esp32_s3/tests/fakes")
+    target_compile_definitions(esp32_firmware_host_tests PRIVATE ENABLE_USB_HOST_VICTRIX)
+    if(MSVC)
+        set_target_properties(esp32_firmware_host_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(esp32_firmware_host_tests PRIVATE /W3 /permissive- /EHsc)
+    endif()
+    add_test(NAME esp32_firmware_host_regressions COMMAND esp32_firmware_host_tests)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME workflow_mcp_protocol_regressions COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/workflow_mcp_tests.py")
