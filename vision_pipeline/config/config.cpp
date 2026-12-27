@@ -1206,38 +1206,24 @@ bool Config::saveConfigWithBackup(const SaveBaseline& baseline, const std::strin
     const auto absolute = std::filesystem::absolute(target, error).lexically_normal();
     if (error || baseline.target.empty() || absolute.string() != baseline.target)
         return false;
-    const auto stagedConfig = temporaryConfigPath(target);
-    if (!saveConfig(stagedConfig.string()))
-        return false;
-
-    auto removeStagedConfig = [&]() {
-        std::error_code cleanupError;
-        std::filesystem::remove(stagedConfig, cleanupError);
-    };
     if (baseline.existed)
     {
         auto backup = target;
         backup.replace_extension(".bak");
         if (backup == target)
-        {
-            removeStagedConfig();
             return false;
-        }
+        const bool hadBackup = std::filesystem::exists(backup, error);
+        if (error || (hadBackup && (!std::filesystem::is_regular_file(backup, error) || error)))
+            return false;
+
         const auto staging = temporaryConfigPath(backup);
         std::ofstream output(staging, std::ios::binary | std::ios::trunc);
         output.write(baseline.contents.data(), static_cast<std::streamsize>(baseline.contents.size()));
+        output.flush();
         output.close();
         if (!output)
         {
             std::filesystem::remove(staging, error);
-            removeStagedConfig();
-            return false;
-        }
-        const bool hadBackup = std::filesystem::exists(backup, error);
-        if (error)
-        {
-            std::filesystem::remove(staging, error);
-            removeStagedConfig();
             return false;
         }
         std::filesystem::path recovery;
@@ -1249,17 +1235,16 @@ bool Config::saveConfigWithBackup(const SaveBaseline& baseline, const std::strin
                 std::error_code cleanupError;
                 std::filesystem::remove(recovery, cleanupError);
                 std::filesystem::remove(staging, cleanupError);
-                removeStagedConfig();
                 return false;
             }
         }
         if (!replaceConfigFile(staging, backup))
         {
-            std::filesystem::remove(recovery, error);
-            removeStagedConfig();
+            if (hadBackup)
+                std::filesystem::remove(recovery, error);
             return false;
         }
-        if (!replaceConfigFile(stagedConfig, target))
+        if (!saveConfig(target.string()))
         {
             if (hadBackup)
             {
@@ -1282,7 +1267,7 @@ bool Config::saveConfigWithBackup(const SaveBaseline& baseline, const std::strin
             std::filesystem::remove(recovery, error);
         return true;
     }
-    return replaceConfigFile(stagedConfig, target);
+    return saveConfig(target.string());
 }
 
 bool Config::saveConfigWithBaseline(const SaveBaseline& baseline, const std::string& filename)

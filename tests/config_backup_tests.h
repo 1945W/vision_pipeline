@@ -69,7 +69,8 @@ inline void configBackupAndRestore()
         "Invalid existing config overwrote backup");
     fs::remove(backup);
     fs::create_directory(backup);
-    { std::ofstream file(path); file << original; }
+    { std::ofstream file(path, std::ios::binary); file << original; }
+    check(read(path) == original, "Could not restore original config for backup failure test");
     check(!settings.saveConfigWithBackup() && read(path) == original,
         "Backup write failure changed config");
 }
