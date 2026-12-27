@@ -965,7 +965,7 @@ void testAllyPanelSettingsApplyToActiveWorkflows()
     editor.draft=workspace;
     editor.observedRevision=service().revision();
 
-    Config settings;
+    Config settings{};
     settings.auto_tracking=false;
     settings.fovX=83;
     settings.fovY=61;

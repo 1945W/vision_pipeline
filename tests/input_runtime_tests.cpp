@@ -9,6 +9,7 @@
 #include "nodes/vision_outputs.h"
 #include "keyboard/graph_key_state.h"
 #include "trackerTarget.h"
+#include "config_backup_tests.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1443,6 +1444,9 @@ int main()
         { "split mouse conversion preserves precision", splitMouseConversionMatchesCombined },
         { "X/Y ratio scales vertical movement", xyRatioScalesOnlyVerticalMovement },
         { "configuration profiles persist independently", configProfilesPersistIndependently },
+        { "configuration backup and restore", configBackupAndRestore },
+        { "configuration backend persists", configBackendPersists },
+        { "configuration baseline survives autosaves", configBaselineSurvivesAutosaves },
         { "Profile 1 starts with baseline defaults", profileOneStartsWithBaselineDefaults },
         { "motion feedback uses graph calibration", motionFeedbackUsesOnlyGraphCalibration },
         { "nearest selection preserves detection geometry", nearestSelectionPreservesDetectionGeometry },

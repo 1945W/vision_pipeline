@@ -103,7 +103,7 @@ static bool g_manualWindowDragActive = false;
 static WPARAM g_manualWindowDragHit = HTNOWHERE;
 static POINT g_manualWindowDragStartPoint{};
 static RECT g_manualWindowDragStartRect{};
-static int g_activeOverlayTab = 4;
+static int g_activeOverlayTab = 12;
 static int ActiveWorkflowId(){return g_activeOverlayTab<0?-g_activeOverlayTab:g_activeOverlayTab<static_cast<int>(NodeGraph::GraphCount)?g_activeOverlayTab+1:0;}
 static RECT g_sidebarToggleRect{};
 static OverlayWindowControls::Strip g_windowControls;
@@ -390,6 +390,34 @@ struct OverlayTabItem
     SidebarIconKind icon;
 };
 
+static void DrawTrackingPage() { draw_ally_page(AllyPage::Tracking); }
+static void DrawNeuralPage() { draw_ally_page(AllyPage::NeuralNetwork); }
+static void DrawCapturePage() { draw_ally_page(AllyPage::Capture); }
+static void DrawVisualsPage() { draw_ally_page(AllyPage::Visuals); draw_overlay(); }
+static void DrawInputPage() { draw_ally_page(AllyPage::InputDevice); draw_input_device(); }
+static void DrawGraphPage()
+{
+    draw_ally_page(AllyPage::Graph);
+    ImGui::TextWrapped("%s", config.language == "Русский" ?
+        "Выберите граф слева или создайте новый." : "Select a workflow on the left or create a new one.");
+}
+static void DrawSettingsPage()
+{
+    draw_ally_page(AllyPage::Settings);
+    const bool ru = config.language == "Русский";
+    if (ImGui::BeginTabBar("##settings_pages", ImGuiTabBarFlags_FittingPolicyScroll))
+    {
+        if (ImGui::BeginTabItem(ru ? "Горячие клавиши" : "Hotkeys")) { draw_buttons(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(ru ? "Система" : "System")) { draw_system(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(ru ? "Экспорт" : "Export")) { draw_model_export(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(ru ? "Статистика" : "Stats")) { draw_stats(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(ru ? "Диагностика" : "Debug")) { draw_debug(); ImGui::EndTabItem(); }
+        ImGui::EndTabBar();
+    }
+}
+
+enum : int { TrackingTab = 12, NeuralTab, CaptureTab, VisualsTab, InputTab, GraphTab, SettingsTab };
+
 static const OverlayTabItem kOverlayTabs[] = {
     { "tracking Graph",     "Nodes",   "Object, prediction and movement graph.",             draw_node_tracking,                SidebarIconKind::Crosshair },
     { "Auto Trigger",    "Nodes",   "Conditions for automatic Triggering.",                  draw_node_auto_Trigger,         SidebarIconKind::Spark },
@@ -406,6 +434,13 @@ static const OverlayTabItem kOverlayTabs[] = {
 
     { "Stats",         "Monitor", "Performance, capture source and timing graphs.",      draw_stats,                   SidebarIconKind::Bars },
     { "Debug",         "Monitor", "Graph status and tracker diagnostics.",        draw_debug,                   SidebarIconKind::Debug },
+    { "Tracking",       "Main", "Tracking and target controls.", DrawTrackingPage, SidebarIconKind::Crosshair },
+    { "Neural Network", "Main", "Model and inference settings.", DrawNeuralPage, SidebarIconKind::Chip },
+    { "Capture",        "Main", "Capture source and timing.", DrawCapturePage, SidebarIconKind::Camera },
+    { "Visuals",        "Main", "Preview and overlay appearance.", DrawVisualsPage, SidebarIconKind::Image },
+    { "Input Device",   "Main", "Input device settings.", DrawInputPage, SidebarIconKind::Mouse },
+    { "Node Graph",     "Main", "Create and edit workflows.", DrawGraphPage, SidebarIconKind::Layers },
+    { "Settings",       "Main", "Profiles and application settings.", DrawSettingsPage, SidebarIconKind::Sliders },
 };
 
 static const char* SidebarGroupLabel(const char* label)
@@ -436,6 +471,12 @@ static const char* SidebarTabLabel(const char* label)
     if (std::strcmp(label, "Export") == 0) return "Экспорт";
     if (std::strcmp(label, "Stats") == 0) return "Статистика";
     if (std::strcmp(label, "Debug") == 0) return "Диагностика";
+    if (std::strcmp(label, "Tracking") == 0) return "Наведение";
+    if (std::strcmp(label, "Neural Network") == 0) return "Нейросеть";
+    if (std::strcmp(label, "Capture") == 0) return "Захват";
+    if (std::strcmp(label, "Visuals") == 0) return "Визуализация";
+    if (std::strcmp(label, "Node Graph") == 0) return "Графы узлов";
+    if (std::strcmp(label, "Settings") == 0) return "Настройки";
     return label;
 }
 
@@ -669,7 +710,7 @@ static bool DrawSidebarHeader(bool collapsed, float expansion)
     if (expansion > 0.001f && offset > 4.0f * scale)
     {
         draw->PushClipRect(pos, ImVec2(pos.x + offset - 4.0f * scale, pos.y + size), true);
-        draw->AddText(ImVec2(pos.x, pos.y + (size - ImGui::GetTextLineHeight()) * 0.5f), SidebarFade(IM_COL32(177, 177, 177, 230), expansion * expansion), kOverlayTabs[0].group);
+        draw->AddText(ImVec2(pos.x, pos.y + (size - ImGui::GetTextLineHeight()) * 0.5f), SidebarFade(IM_COL32(177, 177, 177, 230), expansion * expansion), config.language == "Русский" ? "Меню" : "Menu");
         draw->PopClipRect();
     }
     if (hovered) ImGui::SetTooltip("%s sidebar", collapsed ? "Expand" : "Collapse");
@@ -1625,8 +1666,8 @@ static HRESULT RenderOverlayFrame(bool allowAutoResize, bool allowConfigSave)
 
     float sidebarLabelWidth = 0.0f;
     for (const auto& tab : kOverlayTabs)
-        sidebarLabelWidth = std::max(sidebarLabelWidth, ImGui::CalcTextSize(tab.label).x);
-    const float expandedSidebarWidth = std::ceil(sidebarLabelWidth + ImGui::GetStyle().FramePadding.x + 31.0f + 12.0f * g_runtimeUiScale);
+        sidebarLabelWidth = std::max(sidebarLabelWidth, ImGui::CalcTextSize(SidebarTabLabel(tab.label)).x);
+    const float expandedSidebarWidth = std::min(w * 0.42f, std::ceil(sidebarLabelWidth + ImGui::GetStyle().FramePadding.x + 31.0f + 12.0f * g_runtimeUiScale));
 
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
@@ -1764,7 +1805,7 @@ static HRESULT RenderOverlayFrame(bool allowAutoResize, bool allowConfigSave)
         const int tabCount = static_cast<int>(sizeof(kOverlayTabs) / sizeof(kOverlayTabs[0]));
         auto workflows=NodeGraph::service().workspaceMetadata();
         if(g_activeOverlayTab>=tabCount||(ActiveWorkflowId()!=0&&NodeGraph::activePage(workflows,ActiveWorkflowId())<0))
-            g_activeOverlayTab=workflows.graphs.empty()?4:-NodeGraph::workflowId(workflows.graphs.front(),0);
+            g_activeOverlayTab=TrackingTab;
         static char workflowName[129]{};static int workflowPreset=1,workflowIcon=-1,renameWorkflowId=0;static std::string workflowError;
         bool openCreate=false,openRename=false;
 
@@ -1789,11 +1830,18 @@ static HRESULT RenderOverlayFrame(bool allowAutoResize, bool allowConfigSave)
             config.overlay_sidebar_collapsed = !sidebarCollapsed;
             OverlayConfig_MarkDirty();
         }
-        DrawSidebarGroup("Dashboard",sidebarExpansion);
-        if(DrawSidebarTabButton(kOverlayTabs[static_cast<int>(NodeGraph::GraphCount)],
-                g_activeOverlayTab==static_cast<int>(NodeGraph::GraphCount),sidebarExpansion))
-        {if(g_activeOverlayTab!=static_cast<int>(NodeGraph::GraphCount))NodeEditor_EndInteraction();g_activeOverlayTab=static_cast<int>(NodeGraph::GraphCount);}
-        DrawSidebarGroup("Nodes",sidebarExpansion);
+        for (int i = TrackingTab; i <= SettingsTab; ++i)
+        {
+            const bool selected = g_activeOverlayTab == i || (i == GraphTab && ActiveWorkflowId() != 0);
+            if (DrawSidebarTabButton(kOverlayTabs[i], selected, sidebarExpansion))
+            {
+                if (g_activeOverlayTab != i) NodeEditor_EndInteraction();
+                g_activeOverlayTab = i;
+            }
+        }
+        if (g_activeOverlayTab == GraphTab || ActiveWorkflowId() != 0)
+        {
+        DrawSidebarGroup("Nodes", sidebarExpansion);
         const auto workflowButton=[&](int id,const OverlayTabItem& base){
             auto item=base;const int graph=NodeGraph::activePage(workflows,id);if(graph<0)return;
             const auto label=NodeGraph::workflowTitle(workflows.graphs[graph]);item.label=label.c_str();
@@ -1821,14 +1869,6 @@ static HRESULT RenderOverlayFrame(bool allowAutoResize, bool allowConfigSave)
         }
         OverlayTabItem add={"Add","Nodes","Add an empty workflow or a template",nullptr,SidebarIconKind::Plus};
         if(DrawSidebarTabButton(add,false,sidebarExpansion)){workflowName[0]=0;workflowPreset=1;workflowIcon=-1;workflowError.clear();openCreate=true;}
-        const char* lastGroup="Nodes";
-        for(int i=static_cast<int>(NodeGraph::GraphCount)+1;i<tabCount;++i)
-        {
-            const char* group=kOverlayTabs[i].group;
-            if(std::strcmp(lastGroup,group)!=0)DrawSidebarGroup(group,sidebarExpansion);
-            if(DrawSidebarTabButton(kOverlayTabs[i],g_activeOverlayTab==i,sidebarExpansion))
-            {if(g_activeOverlayTab!=i)NodeEditor_EndInteraction();g_activeOverlayTab=i;}
-            lastGroup=group;
         }
         ImGui::EndChild();
         ImGui::PopStyleColor(2);
@@ -1838,7 +1878,7 @@ static HRESULT RenderOverlayFrame(bool allowAutoResize, bool allowConfigSave)
 
         float contentExtraW = 0.0f;
         const bool graphTab = ActiveWorkflowId()!=0;
-        OverlayWindowControls::reserveHeader(graphTab);
+        OverlayWindowControls::reserveHeader(false);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, graphTab ? ImVec2(0.0f, 0.0f) : ImGui::GetStyle().WindowPadding);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
@@ -1848,6 +1888,11 @@ static HRESULT RenderOverlayFrame(bool allowAutoResize, bool allowConfigSave)
             graphTab ? (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse) : ImGuiWindowFlags_AlwaysVerticalScrollbar);
         ImGui::PopStyleVar();
 
+        static bool wasPreviewPage = false;
+        const bool previewPage = g_activeOverlayTab == VisualsTab || g_activeOverlayTab == 4;
+        if (wasPreviewPage && !previewPage) AllyPanel_LeavePreview();
+        wasPreviewPage = previewPage;
+        if (graphTab) draw_ally_page(AllyPage::Graph);
         if(g_activeOverlayTab<0)draw_node_workflow(-g_activeOverlayTab);else kOverlayTabs[g_activeOverlayTab].draw();
 
         contentExtraW = ImGui::GetScrollMaxX();
@@ -2053,8 +2098,9 @@ AgentApplicationState Overlay_AgentState()
 {
     AgentApplicationState state;state.visible=g_overlayVisible;state.preview=g_overlayPreview;state.paused=detectionBuffer.isPaused();state.workflow=ActiveWorkflowId();
     state.windowMode=g_windowPresentation.mode==OverlayWindowGeometry::Mode::Windowed?"windowed":g_windowPresentation.mode==OverlayWindowGeometry::Mode::Maximized?"maximized":"fullscreen";
-    const char* tabs[]={"dashboard","input","hotkeys","overlay","system","export","stats","debug"};
-    state.tab=state.workflow?"workflow":tabs[std::clamp(g_activeOverlayTab-4,0,7)];return state;
+    const char* tabs[]={"dashboard","input","hotkeys","overlay","system","export","stats","debug",
+        "tracking","neural_network","capture","visuals","input_device","node_graph","settings"};
+    state.tab=state.workflow?"workflow":tabs[std::clamp(g_activeOverlayTab-4,0,14)];return state;
 }
 bool Overlay_AgentAction(const std::string& action,const std::string& tab,std::string& error)
 {
@@ -2067,7 +2113,8 @@ bool Overlay_AgentAction(const std::string& action,const std::string& tab,std::s
     else if(action=="reconnect_input")input_method_changed=true;
     else if(action=="select_tab")
     {
-        const std::vector<std::string> tabs={"dashboard","input","hotkeys","overlay","system","export","stats","debug"};const auto found=std::find(tabs.begin(),tabs.end(),tab);
+        const std::vector<std::string> tabs={"dashboard","input","hotkeys","overlay","system","export","stats","debug",
+            "tracking","neural_network","capture","visuals","input_device","node_graph","settings"};const auto found=std::find(tabs.begin(),tabs.end(),tab);
         if(found==tabs.end()){error="Unknown application tab. Use get_application.tabs.";return false;}
         NodeEditor_EndInteraction();g_activeOverlayTab=4+static_cast<int>(found-tabs.begin());
     }

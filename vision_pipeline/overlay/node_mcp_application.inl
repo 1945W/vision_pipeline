@@ -73,7 +73,7 @@ const std::vector<ApplicationField>& applicationFields()
         FIELD(makcu_baudrate,"input",9600,921600);FIELD(makcu_port,"input",0,0);FIELD(makcu_enable_keys,"input",0,0);
         FIELD(button_Objecting,"hotkeys",0,0);FIELD(button_Trigger,"hotkeys",0,0);FIELD(button_zoom,"hotkeys",0,0);FIELD(button_exit,"hotkeys",0,0);
         FIELD(button_pause,"hotkeys",0,0);FIELD(button_reload_config,"hotkeys",0,0);FIELD(button_open_overlay,"hotkeys",0,0);FIELD(enable_arrows_settings,"hotkeys",0,0);
-        FIELD(overlay_opacity,"overlay",252,255);FIELD(overlay_ui_scale,"overlay",0.85,1.35);FIELD(overlay_sidebar_collapsed,"overlay",0,0);FIELD(overlay_exclude_from_capture,"overlay",0,0);
+        FIELD(overlay_opacity,"overlay",252,255);FIELD(overlay_ui_scale,"overlay",0.80,1.50);FIELD(overlay_sidebar_collapsed,"overlay",0,0);FIELD(overlay_exclude_from_capture,"overlay",0,0);
         FIELD(local_mcp_enabled,"agents",0,0);FIELD(verbose,"diagnostics",0,0);
         FIELD(cpuCoreReserveCount,"resources",0,std::max(0,static_cast<int>(std::thread::hardware_concurrency())-1),true);
         MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
@@ -101,7 +101,9 @@ JsonObject applicationSnapshot()
         fields.Append(item);
     }
     for(const auto& key:key_names)keys.Append(JsonValue::CreateStringValue(winrt::to_hstring(key)));
-    for(const char* tab:{"input","hotkeys","overlay","system","export","stats","debug"})tabs.Append(JsonValue::CreateStringValue(winrt::to_hstring(tab)));
+    for(const char* tab:{"dashboard","input","hotkeys","overlay","system","export","stats","debug",
+        "tracking","neural_network","capture","visuals","input_device","node_graph","settings"})
+        tabs.Append(JsonValue::CreateStringValue(winrt::to_hstring(tab)));
     put(result,L"fields",fields);put(result,L"key_choices",keys);put(result,L"tabs",tabs);
     const auto state=Overlay_AgentState();JsonObject overlay;put(overlay,L"visible",state.visible);put(overlay,L"paused",state.paused);put(overlay,L"preview",state.preview);put(overlay,L"window_mode",state.windowMode);put(overlay,L"tab",state.tab);put(overlay,L"workflow",state.workflow);put(result,L"state",overlay);
 #ifdef USE_CUDA
