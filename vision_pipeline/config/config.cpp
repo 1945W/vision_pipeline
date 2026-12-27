@@ -59,8 +59,8 @@ bool Config::loadConfig(const std::string& filename)
         capture_window_title = "";
         udp_ip = "0.0.0.0";
         udp_port = 1234;
-        detection_resolution = 320;
-        capture_fps = 60;
+        detection_resolution = 512;
+        capture_fps = 120;
         monitor_idx = 0;
         circle_fov_enabled = true;
         circle_fov_radius_percent = 100;
@@ -76,14 +76,16 @@ bool Config::loadConfig(const std::string& filename)
         head_y_offset = 0.05f;
         auto_tracking = false;
         tracker_enabled = true;
-        tracking_smoothing = 2.0f;
+        tracking_smoothing = 0.35f;
         target_deadzone = 0.0f;
-        action_zone_width = 300;
-        action_zone_height = 300;
-        deceleration_radius_px = 80.0f;
+        target_y_anchor = 0.35f;
+        target_stickiness = 40.0f;
+        action_zone_width = 280;
+        action_zone_height = 280;
+        deceleration_radius_px = 85.0f;
         deceleration_curve = 1.8f;
-        inner_deadzone_px = 5.0f;
-        outer_deadzone_px = 10.0f;
+        inner_deadzone_px = 6.0f;
+        outer_deadzone_px = 12.0f;
         target_switch_delay_ms = 150;
         xy_ratio = 50;
         prediction_lead = 0;
@@ -92,8 +94,8 @@ bool Config::loadConfig(const std::string& filename)
         // Mouse
         fovX = 106;
         fovY = 74;
-        minSpeedMultiplier = 0.1f;
-        maxSpeedMultiplier = 0.1f;
+        minSpeedMultiplier = 0.5f;
+        maxSpeedMultiplier = 0.5f;
 
         predictionInterval = 0.01f;
         prediction_futurePositions = 20;
@@ -179,7 +181,7 @@ bool Config::loadConfig(const std::string& filename)
         ai_model = "sunxds_0.5.6.onnx";
 #endif
 
-        confidence_threshold = 0.10f;
+        confidence_threshold = 0.50f;
         nms_threshold = 0.50f;
         max_detections = 100;
 #ifdef USE_CUDA
@@ -393,13 +395,13 @@ bool Config::loadConfig(const std::string& filename)
     udp_port = get_long("udp_port", 1234);
     if (udp_port < 1 || udp_port > 65535)
         udp_port = 1234;
-    detection_resolution = get_long("detection_resolution", 320);
+    detection_resolution = get_long("detection_resolution", 512);
     if (detection_resolution != 160 && detection_resolution != 320 &&
         detection_resolution != 384 && detection_resolution != 416 &&
         detection_resolution != 512 && detection_resolution != 640)
         detection_resolution = 320;
 
-    capture_fps = get_long("capture_fps", 60);
+    capture_fps = get_long("capture_fps", 120);
     monitor_idx = get_long("monitor_idx", 0);
     circle_fov_enabled = get_bool("circle_fov_enabled", true);
     circle_fov_radius_percent = get_long("circle_fov_radius_percent", 100);
@@ -417,26 +419,32 @@ bool Config::loadConfig(const std::string& filename)
     head_y_offset = (float)get_double("head_y_offset", 0.05);
     auto_tracking = get_bool("auto_tracking", false);
     tracker_enabled = get_bool("tracker_enabled", true);
-    tracking_smoothing = static_cast<float>(get_double("tracking_smoothing", 2.0));
+    tracking_smoothing = static_cast<float>(get_double("tracking_smoothing", 0.35));
     target_deadzone = static_cast<float>(get_double("target_deadzone", 0.0));
+    target_y_anchor = static_cast<float>(get_double("target_y_anchor", 0.35));
+    target_stickiness = static_cast<float>(get_double("target_stickiness", 40.0));
     if (!std::isfinite(tracking_smoothing)) tracking_smoothing = 0.0f;
     if (!std::isfinite(target_deadzone)) target_deadzone = 0.0f;
+    if (!std::isfinite(target_y_anchor)) target_y_anchor = 0.35f;
+    if (!std::isfinite(target_stickiness)) target_stickiness = 40.0f;
     tracking_smoothing = std::clamp(tracking_smoothing, 0.0f, 20.0f);
     target_deadzone = std::clamp(target_deadzone, 0.0f, 20.0f);
-    action_zone_width = std::clamp(get_long("action_zone_width", 300), 1, detection_resolution);
-    action_zone_height = std::clamp(get_long("action_zone_height", 300), 1, detection_resolution);
+    target_y_anchor = std::clamp(target_y_anchor, 0.0f, 1.0f);
+    target_stickiness = std::clamp(target_stickiness, 0.0f, 2048.0f);
+    action_zone_width = std::clamp(get_long("action_zone_width", 280), 1, detection_resolution);
+    action_zone_height = std::clamp(get_long("action_zone_height", 280), 1, detection_resolution);
     deceleration_radius_px = static_cast<float>(std::clamp(
-        std::isfinite(get_double("deceleration_radius_px", 80.0)) ?
-            get_double("deceleration_radius_px", 80.0) : 80.0, 0.0, 2048.0));
+        std::isfinite(get_double("deceleration_radius_px", 85.0)) ?
+            get_double("deceleration_radius_px", 85.0) : 85.0, 0.0, 2048.0));
     deceleration_curve = static_cast<float>(std::clamp(
         std::isfinite(get_double("deceleration_curve", 1.8)) ?
             get_double("deceleration_curve", 1.8) : 1.8, 1.0, 3.0));
     inner_deadzone_px = static_cast<float>(std::clamp(
-        std::isfinite(get_double("inner_deadzone_px", 5.0)) ?
-            get_double("inner_deadzone_px", 5.0) : 5.0, 0.0, 128.0));
+        std::isfinite(get_double("inner_deadzone_px", 6.0)) ?
+            get_double("inner_deadzone_px", 6.0) : 6.0, 0.0, 128.0));
     outer_deadzone_px = static_cast<float>(std::clamp(
-        std::isfinite(get_double("outer_deadzone_px", 10.0)) ?
-            get_double("outer_deadzone_px", 10.0) : 10.0,
+        std::isfinite(get_double("outer_deadzone_px", 12.0)) ?
+            get_double("outer_deadzone_px", 12.0) : 12.0,
         static_cast<double>(inner_deadzone_px), 256.0));
     target_switch_delay_ms = std::clamp(get_long("target_switch_delay_ms", 150), 0, 5000);
     xy_ratio = std::clamp(get_long("xy_ratio", 50), 0, 100);
@@ -446,8 +454,8 @@ bool Config::loadConfig(const std::string& filename)
     // Mouse
     fovX = get_long("fovX", 106);
     fovY = get_long("fovY", 74);
-    minSpeedMultiplier = (float)get_double("minSpeedMultiplier", 0.1);
-    maxSpeedMultiplier = (float)get_double("maxSpeedMultiplier", 0.1);
+    minSpeedMultiplier = (float)get_double("minSpeedMultiplier", 0.5);
+    maxSpeedMultiplier = (float)get_double("maxSpeedMultiplier", 0.5);
 
     predictionInterval = (float)get_double("predictionInterval", 0.01);
     prediction_futurePositions = get_long("prediction_futurePositions", 20);
@@ -532,7 +540,7 @@ bool Config::loadConfig(const std::string& filename)
 #else
     ai_model = get_string("ai_model", "sunxds_0.8.0.onnx");
 #endif
-    confidence_threshold = (float)get_double("confidence_threshold", 0.15);
+    confidence_threshold = (float)get_double("confidence_threshold", 0.50);
     nms_threshold = (float)get_double("nms_threshold", 0.50);
     max_detections = get_long("max_detections", 20);
     fixed_input_size = get_bool("fixed_input_size", true);
@@ -740,12 +748,14 @@ bool Config::saveConfig(const std::string& filename)
         << "tracker_enabled = " << (tracker_enabled ? "true" : "false") << "\n"
         << "tracking_smoothing = " << std::clamp(std::isfinite(tracking_smoothing) ? tracking_smoothing : 0.0f, 0.0f, 20.0f) << "\n"
         << "target_deadzone = " << std::clamp(std::isfinite(target_deadzone) ? target_deadzone : 0.0f, 0.0f, 20.0f) << "\n"
+        << "target_y_anchor = " << std::clamp(std::isfinite(target_y_anchor) ? target_y_anchor : 0.35f, 0.0f, 1.0f) << "\n"
+        << "target_stickiness = " << std::clamp(std::isfinite(target_stickiness) ? target_stickiness : 40.0f, 0.0f, 2048.0f) << "\n"
         << "action_zone_width = " << std::clamp(action_zone_width, 1, detection_resolution) << "\n"
         << "action_zone_height = " << std::clamp(action_zone_height, 1, detection_resolution) << "\n"
-        << "deceleration_radius_px = " << std::clamp(std::isfinite(deceleration_radius_px) ? deceleration_radius_px : 80.0f, 0.0f, 2048.0f) << "\n"
+        << "deceleration_radius_px = " << std::clamp(std::isfinite(deceleration_radius_px) ? deceleration_radius_px : 85.0f, 0.0f, 2048.0f) << "\n"
         << "deceleration_curve = " << std::clamp(std::isfinite(deceleration_curve) ? deceleration_curve : 1.8f, 1.0f, 3.0f) << "\n"
-        << "inner_deadzone_px = " << std::clamp(std::isfinite(inner_deadzone_px) ? inner_deadzone_px : 5.0f, 0.0f, 128.0f) << "\n"
-        << "outer_deadzone_px = " << std::clamp(std::isfinite(outer_deadzone_px) ? outer_deadzone_px : 10.0f, inner_deadzone_px, 256.0f) << "\n"
+        << "inner_deadzone_px = " << std::clamp(std::isfinite(inner_deadzone_px) ? inner_deadzone_px : 6.0f, 0.0f, 128.0f) << "\n"
+        << "outer_deadzone_px = " << std::clamp(std::isfinite(outer_deadzone_px) ? outer_deadzone_px : 12.0f, inner_deadzone_px, 256.0f) << "\n"
         << "target_switch_delay_ms = " << std::clamp(target_switch_delay_ms, 0, 5000) << "\n"
         << "xy_ratio = " << std::clamp(xy_ratio, 0, 100) << "\n"
         << "prediction_lead = " << std::clamp(prediction_lead, 0, 100) << "\n"
@@ -1029,7 +1039,7 @@ bool Config::reloadApplicationSettings(const std::string& filename)
     COPY(kmbox_net_ip);COPY(kmbox_net_port);COPY(kmbox_net_uuid);COPY(kmbox_a_pidvid);
     COPY(makcu_baudrate);COPY(makcu_port);COPY(makcu_enable_keys);COPY(makcu_firmware);
     COPY(button_Objecting);COPY(button_Trigger);COPY(button_zoom);COPY(button_exit);COPY(button_pause);COPY(button_reload_config);COPY(button_open_overlay);COPY(enable_arrows_settings);
-    COPY(tracking_smoothing);COPY(target_deadzone);COPY(target_switch_delay_ms);
+    COPY(tracking_smoothing);COPY(target_deadzone);COPY(target_y_anchor);COPY(target_stickiness);COPY(target_switch_delay_ms);
     COPY(action_zone_width);COPY(action_zone_height);COPY(deceleration_radius_px);COPY(deceleration_curve);COPY(inner_deadzone_px);COPY(outer_deadzone_px);
     COPY(fixed_input_size);
     COPY(xy_ratio);COPY(prediction_lead);COPY(sticky_lock);

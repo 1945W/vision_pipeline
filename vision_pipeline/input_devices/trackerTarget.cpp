@@ -25,6 +25,12 @@ vision_pipelineObject::vision_pipelineObject(int x_, int y_, int w_, int h_, int
 {
 }
 
+bool LockedObjectInfo::observedWithinDeadzone(double centerX, double centerY, double radius) const
+{
+    return observedThisFrame && radius > 0.0 &&
+        std::hypot(observedPivotX - centerX, observedPivotY - centerY) <= radius;
+}
+
 vision_pipelineObject* sortObjects(
     const std::vector<cv::Rect>& boxes,
     const std::vector<int>& classes,
@@ -42,12 +48,10 @@ vision_pipelineObject* sortObjects(
     cv::Point center(screenWidth / 2, screenHeight / 2);
     const int classHead = settings.classHead;
     const int classPlayer = settings.classPlayer;
-    const double headOffset = settings.applyOffsets ? settings.headOffset : 0.5;
-    const double bodyOffset = settings.applyOffsets ? settings.bodyOffset : 0.5;
+    const double targetYAnchor = std::clamp(settings.targetYAnchor, 0.0, 1.0);
 
     double minDistance = std::numeric_limits<double>::max();
     int nearestIdx = -1;
-    int ObjectY = 0;
 
     if (!disablePrimaryTarget && settings.preferHead)
     {
@@ -58,14 +62,13 @@ vision_pipelineObject* sortObjects(
 
             if (classes[i] == classHead)
             {
-                int headOffsetY = static_cast<int>(boxes[i].height * headOffset);
+                int headOffsetY = static_cast<int>(boxes[i].height * targetYAnchor);
                 cv::Point ObjectPoint(boxes[i].x + boxes[i].width / 2, boxes[i].y + headOffsetY);
                 double distance = std::pow(ObjectPoint.x - center.x, 2) + std::pow(ObjectPoint.y - center.y, 2);
                 if (distance < minDistance)
                 {
                     minDistance = distance;
                     nearestIdx = static_cast<int>(i);
-                    ObjectY = ObjectPoint.y;
                 }
             }
         }
@@ -84,14 +87,13 @@ vision_pipelineObject* sortObjects(
 
             if (!settings.filterClasses || classes[i] == classPlayer)
             {
-                int offsetY = static_cast<int>(boxes[i].height * bodyOffset);
+                int offsetY = static_cast<int>(boxes[i].height * targetYAnchor);
                 cv::Point ObjectPoint(boxes[i].x + boxes[i].width / 2, boxes[i].y + offsetY);
                 double distance = std::pow(ObjectPoint.x - center.x, 2) + std::pow(ObjectPoint.y - center.y, 2);
                 if (distance < minDistance)
                 {
                     minDistance = distance;
                     nearestIdx = static_cast<int>(i);
-                    ObjectY = ObjectPoint.y;
                 }
             }
         }
@@ -102,26 +104,11 @@ vision_pipelineObject* sortObjects(
         return nullptr;
     }
 
-    int finalY = 0;
-    if (classes[nearestIdx] == classHead)
-    {
-        int headOffsetY = static_cast<int>(boxes[nearestIdx].height * headOffset);
-        finalY = boxes[nearestIdx].y + headOffsetY - boxes[nearestIdx].height / 2;
-    }
-    else
-    {
-        finalY = ObjectY - boxes[nearestIdx].height / 2;
-    }
-
-    int finalX = boxes[nearestIdx].x;
-    int finalW = boxes[nearestIdx].width;
-    int finalH = boxes[nearestIdx].height;
-    int finalClass = classes[nearestIdx];
-
-    double pivotX = finalX + (finalW / 2.0);
-    double pivotY = finalY + (finalH / 2.0);
-
-    return new vision_pipelineObject(finalX, finalY, finalW, finalH, finalClass, pivotX, pivotY);
+    const auto& box = boxes[nearestIdx];
+    const double pivotX = box.x + box.width * 0.5;
+    const double pivotY = box.y + box.height * targetYAnchor;
+    return new vision_pipelineObject(box.x, box.y, box.width, box.height,
+        classes[nearestIdx], pivotX, pivotY);
 }
 
 float MultiObjectTracker::iou(const cv::Rect2f& a, const cv::Rect2f& b)
@@ -232,16 +219,15 @@ int MultiObjectTracker::findTrackIndexById(int id) const
 
 int MultiObjectTracker::allowedMissedFrames(const TrackState& t) const
 {
-    // Keep the locked Object alive longer to survive short occlusion/fast motion bursts.
-    const int lockedBonus = (t.id == lockedTrackId_) ? 8 : 0;
-    return maxMissedFrames_ + lockedBonus;
+    (void)t;
+    return std::max(1, maxMissedFrames_);
 }
 
 void MultiObjectTracker::pruneDeadTracks()
 {
     tracks_.erase(
         std::remove_if(tracks_.begin(), tracks_.end(), [&](const TrackState& t) {
-            return t.id != lockedTrackId_ && t.missed > allowedMissedFrames(t);
+            return t.missed > 0 && t.missed >= allowedMissedFrames(t);
             }),
         tracks_.end());
 }
@@ -289,8 +275,6 @@ void MultiObjectTracker::reset()
     lockedTrackId_ = -1;
     frameDtMeanSec_ = 1.0 / 60.0;
     lastTrackerFrameTime_ = {};
-    invalidLockSince_ = {};
-    invalidLockTiming_ = false;
     pendingSwitchSince_ = {};
     pendingSwitchTrackId_ = -1;
 }
@@ -329,9 +313,6 @@ void MultiObjectTracker::update(
 
     const int classPlayer = settings.classPlayer;
     const int classHead = settings.classHead;
-    const double bodyOffset = settings.applyOffsets ? settings.bodyOffset : 0.5;
-    const double headOffset = settings.applyOffsets ? settings.headOffset : 0.5;
-
     for (auto& t : tracks_)
         t.observedThisFrame = false;
 
@@ -374,13 +355,12 @@ void MultiObjectTracker::update(
         if (confidence < (retainsLock ? retentionThreshold : threshold))
             continue;
 
-        const double yOffset = (cls == classHead) ? headOffset : bodyOffset;
         DetectionCandidate d;
         d.box = cv::Rect2f(static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.width), static_cast<float>(b.height));
         d.classId = cls;
         d.confidence = confidence;
         d.pivotX = b.x + b.width * 0.5;
-        d.pivotY = b.y + b.height * yOffset;
+        d.pivotY = b.y + b.height * std::clamp(settings.targetYAnchor, 0.0, 1.0);
         dets.push_back(d);
     }
 
@@ -445,7 +425,8 @@ void MultiObjectTracker::update(
                         playerHasHeadPivot[bestPlayer] = 1;
                         playerHeadPivotDist[bestPlayer] = bestDist;
                         playerHeadPivotX[bestPlayer] = h.box.x + h.box.width * 0.5;
-                        playerHeadPivotY[bestPlayer] = h.box.y + h.box.height * headOffset;
+                        playerHeadPivotY[bestPlayer] = h.box.y +
+                            h.box.height * std::clamp(settings.targetYAnchor, 0.0, 1.0);
                     }
                 }
             }
@@ -473,7 +454,6 @@ void MultiObjectTracker::update(
 
     std::vector<int> detAssigned(dets.size(), -1);
     std::vector<int> trackAssigned(tracks_.size(), -1);
-    bool lockedGapExpired = false;
     constexpr double kUnassignedCost = 2.0;
     constexpr double kInvalidCost = 1000000.0;
 
@@ -527,7 +507,8 @@ void MultiObjectTracker::update(
             const double overlap = iou(predBox, d.box);
             const double missPenalty = t.missed * 0.025;
             const double hitBonus = std::min(6, t.hits) * 0.01;
-            const double lockedBonus = (t.id == lockedTrackId_) ? 0.10 : 0.0;
+            const double lockedBonus = (t.id == lockedTrackId_)
+                ? 0.10 + std::clamp(settings.targetStickiness / maxDist, 0.0, 0.5) : 0.0;
             return (dist / maxDist) + (1.0 - overlap) * 0.30 + classPenalty + missPenalty - hitBonus - lockedBonus;
         };
 
@@ -579,9 +560,6 @@ void MultiObjectTracker::update(
 
         if (di >= 0)
         {
-            if (t.id == lockedTrackId_ && t.hits > 0 &&
-                now - t.lastObservedAt > std::chrono::milliseconds(targetSwitchDelayMs_))
-                lockedGapExpired = true;
             const auto& d = dets[di];
             const double dt = std::clamp(
                 std::chrono::duration<double>(now - t.lastUpdate).count(),
@@ -590,8 +568,10 @@ void MultiObjectTracker::update(
 
             const float oldX = static_cast<float>(t.pivotX);
             const float oldY = static_cast<float>(t.pivotY);
-            const float newX = static_cast<float>(d.pivotX);
-            const float newY = static_cast<float>(d.pivotY);
+            const float filterAlpha = static_cast<float>(1.0 /
+                (1.0 + std::clamp(settings.trackingSmoothing, 0.0, 20.0)));
+            const float newX = oldX + (static_cast<float>(d.pivotX) - oldX) * filterAlpha;
+            const float newY = oldY + (static_cast<float>(d.pivotY) - oldY) * filterAlpha;
             const cv::Point2f rawVel(
                 static_cast<float>((newX - oldX) / dt),
                 static_cast<float>((newY - oldY) / dt)
@@ -609,15 +589,16 @@ void MultiObjectTracker::update(
             const float blend = (t.id == lockedTrackId_) ? 0.45f : 0.35f;
             t.velocity = t.velocity * (1.0f - blend) + clampedRawVel * blend;
             t.box = d.box;
-            t.pivotX = d.pivotX;
-            t.pivotY = d.pivotY;
+            t.pivotX = newX;
+            t.pivotY = newY;
+            t.observedPivotX = d.pivotX;
+            t.observedPivotY = d.pivotY;
             t.classId = d.classId;
             t.confidence = d.confidence;
             t.hits += 1;
             t.missed = 0;
             t.observedThisFrame = true;
             t.lastUpdate = now;
-            t.lastObservedAt = now;
         }
         else
         {
@@ -653,27 +634,18 @@ void MultiObjectTracker::update(
         t.observedThisFrame = true;
         t.pivotX = d.pivotX;
         t.pivotY = d.pivotY;
+        t.observedPivotX = d.pivotX;
+        t.observedPivotY = d.pivotY;
         t.lastUpdate = now;
-        t.lastObservedAt = now;
         tracks_.push_back(t);
     }
 
     pruneDeadTracks();
 
-    if (keepCurrentLock && lockedGapExpired)
-    {
-        lockedTrackId_ = -1;
-        invalidLockTiming_ = false;
-        pendingSwitchSince_ = {};
-        pendingSwitchTrackId_ = -1;
-    }
-
     if (!keepCurrentLock)
     {
         const int bestIdx = chooseBestTrack(screenWidth, screenHeight);
         lockedTrackId_ = (bestIdx >= 0) ? tracks_[bestIdx].id : -1;
-        invalidLockSince_ = {};
-        invalidLockTiming_ = false;
         pendingSwitchSince_ = {};
         pendingSwitchTrackId_ = -1;
         return;
@@ -683,39 +655,36 @@ void MultiObjectTracker::update(
     if (lockedTrackId_ != -1 && lockedIdx < 0)
     {
         lockedTrackId_ = -1;
-        invalidLockTiming_ = false;
         pendingSwitchSince_ = {};
         pendingSwitchTrackId_ = -1;
     }
     if (lockedIdx >= 0)
     {
         const auto& locked = tracks_[lockedIdx];
-        const bool lockedInBounds = locked.pivotX >= 0.0 && locked.pivotX <= screenWidth &&
-            locked.pivotY >= 0.0 && locked.pivotY <= screenHeight;
-        if (locked.observedThisFrame && lockedInBounds)
-            invalidLockTiming_ = false;
-        else if (!invalidLockTiming_)
-        {
-            invalidLockSince_ = now;
-            invalidLockTiming_ = true;
-        }
-
         const double lockedDistance = std::hypot(
             locked.pivotX - screenWidth * 0.5, locked.pivotY - screenHeight * 0.5);
+        const bool lockedInsideActionZone =
+            std::abs(locked.pivotX - screenWidth * 0.5) <=
+                std::max(1, settings.actionZoneWidth) * 0.5 &&
+            std::abs(locked.pivotY - screenHeight * 0.5) <=
+                std::max(1, settings.actionZoneHeight) * 0.5;
         int closerTrackId = -1;
         double closerDistance = lockedDistance;
-        for (const auto& candidate : tracks_)
+        if (!lockedInsideActionZone)
         {
-            if (candidate.id == lockedTrackId_ || !candidate.observedThisFrame ||
-                candidate.pivotX < 0.0 || candidate.pivotX > screenWidth ||
-                candidate.pivotY < 0.0 || candidate.pivotY > screenHeight)
-                continue;
-            const double distance = std::hypot(
-                candidate.pivotX - screenWidth * 0.5, candidate.pivotY - screenHeight * 0.5);
-            if (distance < closerDistance)
+            for (const auto& candidate : tracks_)
             {
-                closerDistance = distance;
-                closerTrackId = candidate.id;
+                if (candidate.id == lockedTrackId_ || !candidate.observedThisFrame ||
+                    candidate.pivotX < 0.0 || candidate.pivotX > screenWidth ||
+                    candidate.pivotY < 0.0 || candidate.pivotY > screenHeight)
+                    continue;
+                const double distance = std::hypot(
+                    candidate.pivotX - screenWidth * 0.5, candidate.pivotY - screenHeight * 0.5);
+                if (distance < closerDistance)
+                {
+                    closerDistance = distance;
+                    closerTrackId = candidate.id;
+                }
             }
         }
 
@@ -731,7 +700,6 @@ void MultiObjectTracker::update(
             if (targetSwitchDelayMs_ == 0)
             {
                 lockedTrackId_ = closerTrackId;
-                invalidLockTiming_ = false;
                 pendingSwitchSince_ = {};
                 pendingSwitchTrackId_ = -1;
             }
@@ -739,18 +707,10 @@ void MultiObjectTracker::update(
         else if (now - pendingSwitchSince_ >= std::chrono::milliseconds(targetSwitchDelayMs_))
         {
             lockedTrackId_ = closerTrackId;
-            invalidLockTiming_ = false;
             pendingSwitchSince_ = {};
             pendingSwitchTrackId_ = -1;
         }
 
-        if (invalidLockTiming_&&now-invalidLockSince_>=std::chrono::milliseconds(targetSwitchDelayMs_))
-        {
-            lockedTrackId_ = -1;
-            invalidLockTiming_ = false;
-            pendingSwitchSince_ = {};
-            pendingSwitchTrackId_ = -1;
-        }
     }
 
     if (lockedTrackId_ == -1)
@@ -767,7 +727,7 @@ bool MultiObjectTracker::getLockedObject(LockedObjectInfo& out) const
         return false;
 
     const auto& t = tracks_[idx];
-    if (t.missed > allowedMissedFrames(t))
+    if (t.missed > 0 && t.missed >= allowedMissedFrames(t))
         return false;
 
     out.trackId = t.id;
@@ -776,6 +736,8 @@ bool MultiObjectTracker::getLockedObject(LockedObjectInfo& out) const
     out.confidence = t.confidence;
     out.velocityX = t.velocity.x;
     out.velocityY = t.velocity.y;
+    out.observedPivotX = t.observedPivotX;
+    out.observedPivotY = t.observedPivotY;
     out.Object = vision_pipelineObject(
         static_cast<int>(std::lround(t.box.x)),
         static_cast<int>(std::lround(t.box.y)),
@@ -795,7 +757,7 @@ std::vector<TrackDebugInfo> MultiObjectTracker::getDebugTracks() const
 
     for (const auto& t : tracks_)
     {
-        if (t.missed > allowedMissedFrames(t))
+        if (t.missed > 0 && t.missed >= allowedMissedFrames(t))
             continue;
 
         TrackDebugInfo d;

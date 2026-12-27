@@ -270,6 +270,12 @@ void mouseThreadFunction(MouseThread& mouseThread)
             settings.targetSwitchDelayMs=static_cast<int>(std::clamp(NodeGraph::parameter(node,"target_switch_delay_ms"),0.0,5000.0));
             settings.confidenceThreshold=std::clamp(NodeGraph::parameter(node,"confidence_threshold"),0.0,1.0);
             settings.stickyLock=static_cast<int>(std::clamp(NodeGraph::parameter(node,"sticky_lock"),0.0,100.0));
+            settings.targetYAnchor=std::clamp(NodeGraph::parameter(node,"target_y_anchor"),0.0,1.0);
+            settings.targetStickiness=std::clamp(NodeGraph::parameter(node,"target_stickiness"),0.0,2048.0);
+            settings.actionZoneWidth=static_cast<int>(std::clamp(
+                NodeGraph::parameter(node,"action_zone_width"),0.0,stream->width));
+            settings.actionZoneHeight=static_cast<int>(std::clamp(
+                NodeGraph::parameter(node,"action_zone_height"),0.0,stream->height));
             const bool disablePrimaryTarget=NodeGraph::parameter(node,"disable_PrimaryTarget")!=0;
             const auto now=std::chrono::steady_clock::now();
             if(state.version!=stream->version)
@@ -291,6 +297,7 @@ void mouseThreadFunction(MouseThread& mouseThread)
                 const int previousTrackId=state.trackId;const bool hadObject=state.Object.has_value();
                 const auto observedAt=std::chrono::steady_clock::time_point(
                     std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(stream->timestampSeconds)));
+                bool observedInsideDeadzone=false;
                 if(mode==2)
                 {
                     state.tracker.update(boxes,classes,static_cast<int>(stream->width),static_cast<int>(stream->height),
@@ -305,6 +312,8 @@ void mouseThreadFunction(MouseThread& mouseThread)
                         state.Object=info.Object;state.trackId=info.trackId;state.observed=info.observedThisFrame;
                         state.confidence=info.confidence;state.velocityX=info.velocityX;state.velocityY=info.velocityY;state.missedFrames=info.missedFrames;
                         state.moveEligible=state.observed||allowPredictedOnlyMove(previousTrackId,hadObject,info,captureFps.load());
+                        observedInsideDeadzone=info.observedWithinDeadzone(
+                            stream->width*0.5,stream->height*0.5,settings.targetDeadzone);
                     }
                     else {state.Object.reset();state.trackId=-1;state.observed=state.moveEligible=false;}
                 }
@@ -329,8 +338,8 @@ void mouseThreadFunction(MouseThread& mouseThread)
                 {
                     const NodeGraph::Point target{state.Object->pivotX,state.Object->pivotY};
                     const NodeGraph::Point center{stream->width*0.5,stream->height*0.5};
-                    if(settings.targetDeadzone>0.0&&
-                        std::hypot(target.x-center.x,target.y-center.y)<=settings.targetDeadzone)
+                    if(observedInsideDeadzone||(settings.targetDeadzone>0.0&&
+                        std::hypot(target.x-center.x,target.y-center.y)<=settings.targetDeadzone))
                     {
                         state.smoothedPoint=center;
                         state.smoothingTrackId=state.trackId;
@@ -342,7 +351,11 @@ void mouseThreadFunction(MouseThread& mouseThread)
                         state.smoothingTrackId=state.trackId;
                         state.smoothingInitialized=true;
                     }
-                    else
+                    else if(mode==2)
+                    {
+                        state.smoothedPoint=target;
+                    }
+                    else if(mode!=2)
                     {
                         const double response=1.0/(1.0+settings.trackingSmoothing);
                         state.smoothedPoint.x+=(target.x-state.smoothedPoint.x)*response;

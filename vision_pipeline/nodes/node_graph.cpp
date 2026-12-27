@@ -733,9 +733,13 @@ const std::vector<Definition>& definitions()
     defs.push_back({K::MouseCalibration,"Mouse calibration","Mouse","Convert one device count to screen pixels using this node's mouse profile and the current capture dimensions. Connect to Stabilization movement.",{},{{"Pixels per count",T::Point}}});
     defs.push_back({K::StabilizationProfileOutput,"Stabilization movement (local profile)","Outputs","Stabilization output with its own calibration. Preserves old graphs at the node limit; use Mouse calibration and Stabilization movement for separate cards.",{{"Enable",T::Boolean},{"Strength",T::Number}}, {}});
     defs.push_back({K::ChooseObject,"Nearest Object","Objects","Select the nearest candidate. Filter classes and choose the tracking point in separate nodes.",{{"Detections",T::Detections}},{{"Object",T::Object}},
-        {{"tracking_smoothing","Tracking smoothing",2,0,20},{"target_deadzone","Target center deadzone",0,0,20},
+        {{"tracking_smoothing","Tracking smoothing",0.35,0,20},{"target_deadzone","Target center deadzone",0,0,20},
          {"target_switch_delay_ms","Target switch delay (ms)",150,0,5000,P::Integer},
-         {"confidence_threshold","Acquisition confidence",0.15,0,1}}});
+         {"target_y_anchor","Target Y anchor",0.35,0,1},
+         {"target_stickiness","Target stickiness (px)",40,0,2048},
+         {"action_zone_width","Action zone width (px)",280,0,2048,P::Integer},
+         {"action_zone_height","Action zone height (px)",280,0,2048,P::Integer},
+         {"confidence_threshold","Acquisition confidence",0.50,0,1}}});
     defs.push_back({K::TrackDetections,"Track Object","Objects","Associate detections and keep the selected track. Geometry, velocity, offsets and prediction are separate graph stages.",{{"Detections",T::Detections},{"Lock",T::Boolean}},{{"Object",T::Object}}});
     defs.push_back({K::BoxPoint,"Point in box","Geometry","Position + Size * Anchor. Anchor uses relative coordinates, for example 0.5, 0.5 for the center.",{{"Position",T::Point},{"Size",T::Point},{"Anchor",T::Point}},{{"Point",T::Point}}});
     defs.push_back({K::ObjectAnchor,"tracking offsets","Objects","Choose the relative head/body anchor from the connected class ID.",{{"Class",T::Integer},{"Body offset",T::Float,"body_y_offset"},{"Head offset",T::Float,"head_y_offset"}},{{"Anchor",T::Point}}});
@@ -803,21 +807,27 @@ const std::vector<Definition>& definitions()
         {"prefer_head","Prefer head class",legacy?1.0:0.0,0,1,P::Boolean},
         {"merge_head_body","Merge head/body tracks",legacy?1.0:0.0,0,1,P::Boolean},
         {"max_missed_frames","Maximum missed frames",6,0,120,P::Integer},
-        {"tracking_smoothing","Tracking smoothing",2,0,20},
+        {"tracking_smoothing","Tracking smoothing",0.35,0,20},
         {"target_deadzone","Target center deadzone",0,0,20},
-        {"target_switch_delay_ms","Target switch delay (ms)",150,0,5000,P::Integer}}; };
+        {"target_switch_delay_ms","Target switch delay (ms)",150,0,5000,P::Integer},
+        {"target_y_anchor","Target Y anchor",0.35,0,1},
+        {"target_stickiness","Target stickiness (px)",40,0,2048},
+        {"action_zone_width","Action zone width (px)",280,0,2048,P::Integer},
+        {"action_zone_height","Action zone height (px)",280,0,2048,P::Integer}}; };
     defs[static_cast<size_t>(K::Object)].parameters=selection(true,2);
     defs[static_cast<size_t>(K::Object)].parameters.push_back({"legacy_camera_compensation","Legacy camera compensation",1,0,1,P::Boolean});
     defs[static_cast<size_t>(K::ObjectNearest)].parameters=selection(false,1);
     defs[static_cast<size_t>(K::ObjectTracker)].parameters=selection(false,2);
     defs[static_cast<size_t>(K::TrackDetections)].parameters={{"class_player","Body class",0,0,100000,P::Integer},{"class_head","Head class",1,0,100000,P::Integer},{"max_missed_frames","Missed frame limit",6,0,120,P::Integer},
-        {"tracking_smoothing","Tracking smoothing",2,0,20},{"target_deadzone","Target center deadzone",0,0,20},
+        {"tracking_smoothing","Tracking smoothing",0.35,0,20},{"target_deadzone","Target center deadzone",0,0,20},
         {"target_switch_delay_ms","Target switch delay (ms)",150,0,5000,P::Integer},
-        {"confidence_threshold","Acquisition confidence",0.15,0,1},{"sticky_lock","Sticky lock",30,0,100,P::Integer}};
+        {"target_y_anchor","Target Y anchor",0.35,0,1},{"target_stickiness","Target stickiness (px)",40,0,2048},
+        {"action_zone_width","Action zone width (px)",280,0,2048,P::Integer},{"action_zone_height","Action zone height (px)",280,0,2048,P::Integer},
+        {"confidence_threshold","Acquisition confidence",0.50,0,1},{"sticky_lock","Sticky lock",30,0,100,P::Integer}};
     for(auto kind:{K::Object,K::ObjectTracker,K::ObjectNearest})
     {
         auto& parameters=defs[static_cast<size_t>(kind)].parameters;
-        parameters.push_back({"confidence_threshold","Acquisition confidence",0.15,0,1});
+        parameters.push_back({"confidence_threshold","Acquisition confidence",0.50,0,1});
         parameters.push_back({"sticky_lock","Sticky lock",30,0,100,P::Integer});
     }
     for(const auto& entry:std::vector<std::pair<K,const char*>>{{K::Object,"Object (combined)"},{K::ObjectNearest,"Nearest Object (combined)"},{K::ObjectTracker,"Track Object (combined)"},
@@ -831,7 +841,7 @@ const std::vector<Definition>& definitions()
     scope.inputs={{"Object",T::Object},{"Multiplier",T::Number,"multiplier"},{"Center",T::Point}};
     scope.parameters={{"multiplier","Scope multiplier",1,0.01,5}};
     defs[static_cast<size_t>(K::SpeedCurve)].inputs={{"Point",T::Point},{"Center",T::Point}};
-    defs[static_cast<size_t>(K::SpeedCurve)].parameters={{"min_speed","Minimum speed",1,0.01,20},{"max_speed","Maximum speed",1,0.01,20},
+    defs[static_cast<size_t>(K::SpeedCurve)].parameters={{"min_speed","Minimum speed",0.5,0.01,20},{"max_speed","Maximum speed",0.5,0.01,20},
         {"snap_radius","Snap radius",0,0,1000},{"near_radius","Near radius",0,0,2000},{"exponent","Speed curve exponent",1,0.1,10},{"snap_boost","Snap boost",1,0,20},{"max_distance","Maximum distance (0 uses frame)",0,0,1000000}};
     auto& delta=defs[static_cast<size_t>(K::MouseDelta)];
     delta.inputs={{"Point",T::Point},{"Speed",T::Number},{"Center",T::Point}};
@@ -840,13 +850,13 @@ const std::vector<Definition>& definitions()
         {"fov_scaled","Scale sensitivity with FOV",0,0,1,P::Boolean},{"base_fov","Base FOV",90,0,179},
         {"legacy_center","Legacy implicit center",0,0,1,P::Boolean},{"legacy_fps","Legacy implicit FPS scaling",0,0,1,P::Boolean},
         {"xy_ratio","X/Y axis ratio",50,0,100,P::Integer},
-        {"action_zone_width","Action zone width (px)",300,0,2048,P::Integer},
-        {"action_zone_height","Action zone height (px)",300,0,2048,P::Integer},
-        {"deceleration_radius_px","Deceleration radius (px)",80,0,2048},
+        {"action_zone_width","Action zone width (px)",280,0,2048,P::Integer},
+        {"action_zone_height","Action zone height (px)",280,0,2048,P::Integer},
+        {"deceleration_radius_px","Deceleration radius (px)",85,0,2048},
         {"deceleration_curve","Deceleration curve",1.8,1,3},
         {"damping_factor","Velocity damping",0.08,0,1},
-        {"inner_deadzone_px","Inner lock radius (px)",5,0,128},
-        {"outer_deadzone_px","Outer unlock radius (px)",10,0,256}};
+        {"inner_deadzone_px","Inner lock radius (px)",6,0,128},
+        {"outer_deadzone_px","Outer unlock radius (px)",12,0,256}};
     delta.textParameters={{"profile_name","Profile name","UNIFIED",128}};
     auto& calibration=defs[static_cast<size_t>(K::MouseCalibration)];
     calibration.parameters.assign(delta.parameters.begin(),delta.parameters.begin()+7);
@@ -879,8 +889,8 @@ const std::vector<Definition>& definitions()
     for(K kind:{K::KeyHeld,K::KeyPressed,K::KeyReleased})
         defs[static_cast<size_t>(kind)].parameters={{"virtual_key","Virtual key code (0=None)",2,0,255,P::Integer}};
     auto& capture=defs[static_cast<size_t>(K::CaptureSource)];
-    capture.parameters={{"enabled","Enabled",1,0,1,P::Boolean},{"detection_resolution","Detection resolution",320,64,2048,P::Integer},
-        {"capture_fps","Capture FPS (0 unlimited)",60,0,1000,P::Integer},{"monitor_idx","Monitor index",0,0,64,P::Integer},
+    capture.parameters={{"enabled","Enabled",1,0,1,P::Boolean},{"detection_resolution","Detection resolution",512,64,2048,P::Integer},
+        {"capture_fps","Capture FPS (0 unlimited)",120,0,1000,P::Integer},{"monitor_idx","Monitor index",0,0,64,P::Integer},
         {"capture_borders","Capture borders",0,0,1,P::Boolean},{"capture_cursor","Capture cursor",0,0,1,P::Boolean},
         {"virtual_camera_width","Camera width",1280,1,16384,P::Integer},{"virtual_camera_heigth","Camera height",720,1,16384,P::Integer},
         {"udp_port","UDP port",1234,1,65535,P::Integer},{"capture_use_cuda","GPU capture",0,0,1,P::Boolean}};

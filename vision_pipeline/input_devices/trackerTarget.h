@@ -31,6 +31,10 @@ struct ObjectSelectionSettings
     int maxMissedFrames = 6;
     double trackingSmoothing = 0.0;
     double targetDeadzone = 0.0;
+    double targetYAnchor = 0.35;
+    double targetStickiness = 40.0;
+    int actionZoneWidth = 280;
+    int actionZoneHeight = 280;
     int targetSwitchDelayMs = 150;
     double confidenceThreshold = 0.0;
     int stickyLock = 0;
@@ -53,7 +57,11 @@ struct LockedObjectInfo
     double confidence = 0.0;
     double velocityX = 0.0;
     double velocityY = 0.0;
+    double observedPivotX = 0.0;
+    double observedPivotY = 0.0;
     vision_pipelineObject Object;
+
+    bool observedWithinDeadzone(double centerX, double centerY, double radius) const;
 };
 
 struct TrackDebugInfo
@@ -103,8 +111,9 @@ private:
         bool observedThisFrame = false;
         double pivotX = 0.0;
         double pivotY = 0.0;
+        double observedPivotX = 0.0;
+        double observedPivotY = 0.0;
         std::chrono::steady_clock::time_point lastUpdate;
-        std::chrono::steady_clock::time_point lastObservedAt;
     };
 
     struct DetectionCandidate
@@ -129,8 +138,6 @@ private:
     int targetSwitchDelayMs_ = 150;
     double frameDtMeanSec_ = 1.0 / 60.0;
     std::chrono::steady_clock::time_point lastTrackerFrameTime_{};
-    std::chrono::steady_clock::time_point invalidLockSince_{};
-    bool invalidLockTiming_ = false;
     std::chrono::steady_clock::time_point pendingSwitchSince_{};
     int pendingSwitchTrackId_ = -1;
 };

@@ -46,8 +46,8 @@ capture_use_cuda = true
 | `capture_window_title` | empty | Window title used when a window capture Object is selected. |
 | `udp_ip` | `0.0.0.0` | Sender IP filter for UDP capture. Use `0.0.0.0` to accept frames from any sender. |
 | `udp_port` | `1234` | UDP capture port. |
-| `detection_resolution` | `320` | Square scan-window/inference size. Valid values are `160`, `320`, `384`, `416`, `512`, and `640`. Higher can improve detail but costs performance. |
-| `capture_fps` | `60` | Requested capture rate. |
+| `detection_resolution` | `512` | Square scan-window/inference size. Valid values are `160`, `320`, `384`, `416`, `512`, and `640`. Higher can improve detail but costs performance. |
+| `capture_fps` | `120` | Requested capture rate. Virtual cameras try MJPG first; DirectShow candidates receive the highest automatic-selection priority. |
 | `monitor_idx` | `0` | Monitor index for monitor capture. |
 | `circle_fov_enabled` | `true` | Enables the current circular FOV limiter. |
 | `circle_fov_radius_percent` | `100` | Circle FOV radius as a percent of the processed capture area. Clamped to `1..100`. |
@@ -87,8 +87,8 @@ See [FFmpeg sender examples](guides/udp-capture.md) and [Circle FOV setup](guide
 |---|---:|---|
 | `fovX` | `106` | Horizontal game FOV used for movement conversion. |
 | `fovY` | `74` | Vertical game FOV used for movement conversion. |
-| `minSpeedMultiplier` | `0.1` | Minimum movement multiplier. |
-| `maxSpeedMultiplier` | `0.1` | Maximum movement multiplier. |
+| `minSpeedMultiplier` | `0.5` | Minimum movement multiplier. |
+| `maxSpeedMultiplier` | `0.5` | Maximum movement multiplier. |
 | `predictionInterval` | `0.01` | Prediction time step. |
 | `prediction_futurePositions` | `20` | Number of predicted future positions to keep/draw. |
 | `draw_futurePositions` | `true` | Draws predicted future positions in supported overlays. |
@@ -102,15 +102,17 @@ See [FFmpeg sender examples](guides/udp-capture.md) and [Circle FOV setup](guide
 | `kalman_compensate_detection_delay` | `true` | Compensates for capture/inference delay. |
 | `kalman_additional_prediction_ms` | `0.0` | Extra prediction time in milliseconds. |
 | `kalman_reset_timeout_sec` | `0.5` | Resets tracking after this long without detections. |
-| `tracking_smoothing` | `2.0` | EMA smoothing of selected target coordinates before velocity estimation/prediction, clamped to `0..20`. |
-| `target_deadzone` | `0.0` | Suppress corrections within this many pixels of the capture center, clamped to `0..20`. |
-| `action_zone_width` | `300` | Inner engagement-zone width in pixels, clamped to the scan window. Targets outside the zone are tracked but do not produce mouse movement. |
-| `action_zone_height` | `300` | Inner engagement-zone height in pixels, clamped to the scan window. |
-| `deceleration_radius_px` | `80.0` | Radius where movement gain progressively fades toward the target center. |
+| `tracking_smoothing` | `0.35` | EMA smoothing of selected target coordinates before velocity estimation/prediction, clamped to `0..20`. |
+| `target_deadzone` | `0.0` | Suppress corrections when the observed or smoothed target point is within this many pixels of the capture center, clamped to `0..20`. Tracker smoothing and velocity estimation remain active. |
+| `target_y_anchor` | `0.35` | Vertical target point as a fraction of the detection box height. |
+| `target_stickiness` | `40.0` | Distance-based bonus for keeping the current track. |
+| `action_zone_width` | `280` | Inner engagement-zone width in pixels, clamped to the scan window. Targets outside the zone are tracked but do not produce mouse movement. |
+| `action_zone_height` | `280` | Inner engagement-zone height in pixels, clamped to the scan window. |
+| `deceleration_radius_px` | `85.0` | Radius where movement gain progressively fades toward the target center. |
 | `deceleration_curve` | `1.8` | Power curve used by the near-target deceleration controller. |
 | `damping_factor` | `0.08` | Subtracts a fraction of filtered target velocity from each movement step. Stored on mouse-delta graph nodes. |
-| `inner_deadzone_px` | `5.0` | Enter the movement lock when the target is within this radius. |
-| `outer_deadzone_px` | `10.0` | Unlock movement only after the target passes this radius. |
+| `inner_deadzone_px` | `6.0` | Enter the movement lock when the target is within this radius. |
+| `outer_deadzone_px` | `12.0` | Unlock movement only after the target passes this radius. |
 | `target_switch_delay_ms` | `150` | Delay before releasing a missing target or switching to a closer target, clamped to `0..5000`. |
 | `xy_ratio` | `50` | Vertical movement ratio relative to horizontal, clamped to `0..100` (`50` is balanced; endpoints are `0.2x` and `1.8x`). |
 | `prediction_lead` | `0` | Optional Kalman velocity lead up to `0.15` seconds (`100`), smoothly attenuated near the center deadzone. At `0`, configured lookahead is used instead. |
@@ -228,7 +230,7 @@ The Teensy path sends report-ID-prefixed 64-byte packets and expects matching fi
 | `backend` | `TRT` in CUDA, `DML` in DML | Inference backend. |
 | `dml_device_id` | `0` | DirectML device index. |
 | `ai_model` | CUDA: `sunxds_0.5.6.engine`, DML: `sunxds_0.5.6.onnx` | Model file. Missing-key fallback currently uses `sunxds_0.8.0.*` for older configs. |
-| `confidence_threshold` | `0.10` | Minimum detection confidence. Missing-key fallback is `0.15`. |
+| `confidence_threshold` | `0.50` | Minimum detection confidence. Missing-key fallback is `0.50`. |
 | `nms_threshold` | `0.50` | Non-max suppression threshold. |
 | `max_detections` | `100` | Maximum detections kept per frame. Missing-key fallback is `20`. |
 | `fixed_input_size` | `true` | Use fixed model input dimensions for DML/DirectML inference. Static ONNX input shapes are also recognized. |

@@ -35,6 +35,8 @@ public:
     bool tracker_enabled;
     float tracking_smoothing;
     float target_deadzone;
+    float target_y_anchor;
+    float target_stickiness;
     int action_zone_width;
     int action_zone_height;
     float deceleration_radius_px;

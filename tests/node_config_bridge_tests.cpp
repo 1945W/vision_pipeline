@@ -25,7 +25,8 @@ Config settings()
     c.kalman_velocity_damping=3;c.kalman_max_velocity=30000;c.kalman_warmup_frames=4;
     c.kalman_compensate_detection_delay=true;c.kalman_additional_prediction_ms=-80;
     c.kalman_reset_timeout_sec=0.7f;c.prediction_futurePositions=36;c.draw_futurePositions=true;
-    c.tracking_smoothing=2.5f;c.target_deadzone=8.5f;c.target_switch_delay_ms=400;
+    c.tracking_smoothing=2.5f;c.target_deadzone=8.5f;c.target_y_anchor=0.35f;
+    c.target_stickiness=40;c.target_switch_delay_ms=400;
     c.action_zone_width=280;c.action_zone_height=260;c.deceleration_radius_px=95;
     c.deceleration_curve=2.1f;c.inner_deadzone_px=5;c.outer_deadzone_px=11;
     c.fixed_input_size=true;
@@ -66,17 +67,44 @@ void testFreshAndPortable()
 }
 void testTrackingTuningPersistsInTrackerNode()
 {
-    auto c=settings();auto workspace=defaults();migrateLegacySettings(workspace,c,true);
+    auto c=settings();c.target_y_anchor=0.41f;c.target_stickiness=67.5f;
+    auto workspace=defaults();migrateLegacySettings(workspace,c,true);
     const auto& tracker=first(workspace,NodeKind::TrackDetections);
     require(parameter(tracker,"tracking_smoothing")==2.5,"Tracking smoothing was not migrated");
     require(parameter(tracker,"target_deadzone")==8.5,"Target deadzone was not migrated");
+    require(parameter(tracker,"target_y_anchor")==static_cast<double>(c.target_y_anchor)&&
+        parameter(tracker,"target_stickiness")==static_cast<double>(c.target_stickiness),
+        "Target anchor or stickiness was not migrated");
+    auto legacy=defaults();legacy.sourceVersion=2;
+    for(auto kind:{NodeKind::Object,NodeKind::ObjectTracker,NodeKind::ObjectNearest,NodeKind::ChooseObject})
+        legacy.graphs[0].nodes.push_back(defaultNode(kind,9000+static_cast<int>(kind)));
+    migrateLegacySettings(legacy,c);
+    for(auto kind:{NodeKind::Object,NodeKind::ObjectTracker,NodeKind::ObjectNearest,NodeKind::ChooseObject,NodeKind::TrackDetections})
+    {
+        const auto& legacyTracker=first(legacy,kind);
+        require(parameter(legacyTracker,"target_y_anchor")==static_cast<double>(c.target_y_anchor)&&
+            parameter(legacyTracker,"target_stickiness")==static_cast<double>(c.target_stickiness),
+            "Legacy target anchor or stickiness was not migrated");
+    }
+    std::string legacyEncoded,legacyError;Workspace legacyLoaded;
+    require(serialize(legacy,legacyEncoded,legacyError)&&deserialize(legacyEncoded,legacyLoaded,legacyError),legacyError.c_str());
     require(parameter(tracker,"target_switch_delay_ms")==400,"Target switch delay was not migrated");
     std::string encoded,error;require(serialize(workspace,encoded,error),error.c_str());
     Workspace loaded;require(deserialize(encoded,loaded,error),error.c_str());
-    c.tracking_smoothing=10;c.target_deadzone=1;c.target_switch_delay_ms=50;
+    c.tracking_smoothing=10;c.target_deadzone=1;c.target_y_anchor=0.5f;
+    c.target_stickiness=10;c.target_switch_delay_ms=50;
     migrateLegacySettings(loaded,c);
+    migrateLegacySettings(legacyLoaded,c);
+    for(auto kind:{NodeKind::Object,NodeKind::ObjectTracker,NodeKind::ObjectNearest,NodeKind::ChooseObject,NodeKind::TrackDetections})
+    {
+        const auto& legacyTracker=first(legacyLoaded,kind);
+        require(parameter(legacyTracker,"target_y_anchor")==static_cast<double>(0.41f)&&
+            parameter(legacyTracker,"target_stickiness")==67.5,
+            "Migrated legacy target tuning was not persisted");
+    }
     const auto& persisted=first(loaded,NodeKind::TrackDetections);
     require(parameter(persisted,"tracking_smoothing")==2.5&&parameter(persisted,"target_deadzone")==8.5&&
+        parameter(persisted,"target_y_anchor")==static_cast<double>(0.41f)&&parameter(persisted,"target_stickiness")==67.5&&
         parameter(persisted,"target_switch_delay_ms")==400,"Graph-owned tracking tuning was overwritten or not persisted");
 }
 void testTrackingControllerAndDirectMlDefaultsMigrate()
@@ -101,7 +129,7 @@ void testTrackingControllerAndDirectMlDefaultsMigrate()
     require(parameter(persisted,"action_zone_width")==280&&std::abs(parameter(persisted,"deceleration_curve")-2.1)<1e-6,
         "Serialized controller settings were overwritten after reload");
     const auto shared=defaultNode(NodeKind::SharedMouseDelta,9001);
-    require(parameter(shared,"action_zone_width")==300&&parameter(shared,"deceleration_radius_px")==80&&
+    require(parameter(shared,"action_zone_width")==280&&parameter(shared,"deceleration_radius_px")==85&&
         parameter(shared,"damping_factor")==0.08,
         "Shared mouse-delta nodes do not expose the same controller settings");
 }
