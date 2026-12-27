@@ -1444,6 +1444,7 @@ int main()
         { "split mouse conversion preserves precision", splitMouseConversionMatchesCombined },
         { "X/Y ratio scales vertical movement", xyRatioScalesOnlyVerticalMovement },
         { "configuration profiles persist independently", configProfilesPersistIndependently },
+        { "ESP32 configuration persists and restores", esp32SettingsPersistAndRestore },
         { "configuration backup and restore", configBackupAndRestore },
         { "configuration backend persists", configBackendPersists },
         { "configuration baseline survives autosaves", configBaselineSurvivesAutosaves },

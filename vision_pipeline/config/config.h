@@ -90,6 +90,21 @@ public:
     bool arduino_16_bit_mouse;
     bool arduino_enable_keys;
 
+    // ESP32-S3 HID bridge
+    std::string esp32_com_port = "Auto";
+    int esp32_baud_rate = 921600;
+    bool esp32_mouse_mode = false;
+    int esp32_stick_deadzone = 4;
+    int esp32_stick_gain = 100;
+    int esp32_ema_smoothing = 25;
+    int esp32_response_curve = 0;
+    int esp32_min_output_boost = 0;
+    int esp32_max_step_clamp = 127;
+    bool esp32_rapid_fire = false;
+    int esp32_burst_ms = 40;
+    int esp32_activation_button = 1;
+    bool esp32_auto_reconnect = true;
+
     // RP2350
     int rp2350_baudrate;
     std::string rp2350_port;

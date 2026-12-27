@@ -12,6 +12,7 @@
     <ClCompile Include="input_devices\KmboxAConnection.cpp" />
     <ClCompile Include="input_devices\kmboxA.cpp" />
     <ClCompile Include="input_devices\MouseInput.cpp" />
+    <ClCompile Include="input\esp32_hid_input.cpp" />
     <ClCompile Include="input_devices\mouse.cpp" />
     <ClCompile Include="input_devices\rzctl.cpp" />
     <ClCompile Include="input_devices\Teensy41RawHid.cpp" />

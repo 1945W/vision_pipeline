@@ -58,6 +58,7 @@
     <ClCompile Include="input_devices\kmbox_net\kmboxNet.cpp" />
     <ClCompile Include="input_devices\Makcu.cpp" />
     <ClCompile Include="input_devices\MouseInput.cpp" />
+    <ClCompile Include="input\esp32_hid_input.cpp" />
     <ClCompile Include="input_devices\mouse.cpp" />
     <ClCompile Include="input_devices\rzctl.cpp" />
     <ClCompile Include="input_devices\Teensy41RawHid.cpp" />
@@ -272,7 +273,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>false</GenerateDebugInformation>
-      <AdditionalDependencies>opencv_world4130.lib;nvinfer_10.lib;nvonnxparser_10.lib;WindowsApp.lib;d3d11.lib;dxgi.lib;dwmapi.lib;d2d1.lib;setupapi.lib;cuda.lib;cudart.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>opencv_world4130.lib;nvinfer_10.lib;nvonnxparser_10.lib;WindowsApp.lib;d3d11.lib;dxgi.lib;dwmapi.lib;d2d1.lib;setupapi.lib;comdlg32.lib;cuda.lib;cudart.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
       <CETCompat>true</CETCompat>
     </Link>
@@ -304,7 +305,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>opencv_world4130.lib;WindowsApp.lib;d3d11.lib;dxgi.lib;dwmapi.lib;d2d1.lib;setupapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>opencv_world4130.lib;WindowsApp.lib;d3d11.lib;dxgi.lib;dwmapi.lib;d2d1.lib;setupapi.lib;comdlg32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <GenerateCatalogFiles>false</GenerateCatalogFiles>
@@ -333,4 +334,8 @@
   <Object Name="CopyRzctlDll" AfterObjects="Build" Condition="Exists('rzctl.dll')">
     <Copy SourceFiles="rzctl.dll" DestinationFiles="$(OutDir)rzctl.dll" SkipUnchangedFiles="true" />
   </Object>
+  <Target Name="CopyEsp32Firmware" AfterTargets="Build">
+    <MakeDir Directories="$(OutDir)firmware\esp32_s3" />
+    <Copy SourceFiles="..\firmware\esp32_s3\esp32_s3_bridge.ino" DestinationFolder="$(OutDir)firmware\esp32_s3" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

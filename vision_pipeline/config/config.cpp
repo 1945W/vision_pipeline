@@ -245,6 +245,21 @@ bool Config::loadConfigInternal(const std::string& filename, bool strict)
         arduino_16_bit_mouse = false;
         arduino_enable_keys = false;
 
+        // ESP32-S3 HID bridge
+        esp32_com_port = "Auto";
+        esp32_baud_rate = 921600;
+        esp32_mouse_mode = false;
+        esp32_stick_deadzone = 4;
+        esp32_stick_gain = 100;
+        esp32_ema_smoothing = 25;
+        esp32_response_curve = 0;
+        esp32_min_output_boost = 0;
+        esp32_max_step_clamp = 127;
+        esp32_rapid_fire = false;
+        esp32_burst_ms = 40;
+        esp32_activation_button = 1;
+        esp32_auto_reconnect = true;
+
         // RP2350
         rp2350_baudrate = 115200;
         rp2350_port = "COM0";
@@ -626,6 +641,23 @@ bool Config::loadConfigInternal(const std::string& filename, bool strict)
     arduino_16_bit_mouse = get_bool("arduino_16_bit_mouse", false);
     arduino_enable_keys = get_bool("arduino_enable_keys", false);
 
+    // ESP32-S3 HID bridge
+    esp32_com_port = get_string("esp32_com_port", "Auto");
+    esp32_baud_rate = get_long("esp32_baud_rate", 921600);
+    if (esp32_baud_rate < 1)
+        esp32_baud_rate = 921600;
+    esp32_mouse_mode = get_bool("esp32_mouse_mode", false);
+    esp32_stick_deadzone = std::clamp(get_long("esp32_stick_deadzone", 4), 0, 30);
+    esp32_stick_gain = std::clamp(get_long("esp32_stick_gain", 100), 10, 250);
+    esp32_ema_smoothing = std::clamp(get_long("esp32_ema_smoothing", 25), 0, 90);
+    esp32_response_curve = std::clamp(get_long("esp32_response_curve", 0), 0, 2);
+    esp32_min_output_boost = std::clamp(get_long("esp32_min_output_boost", 0), 0, 32);
+    esp32_max_step_clamp = std::clamp(get_long("esp32_max_step_clamp", 127), 10, 127);
+    esp32_rapid_fire = get_bool("esp32_rapid_fire", false);
+    esp32_burst_ms = std::clamp(get_long("esp32_burst_ms", 40), 10, 250);
+    esp32_activation_button = std::clamp(get_long("esp32_activation_button", 1), 0, 8);
+    esp32_auto_reconnect = get_bool("esp32_auto_reconnect", true);
+
     // RP2350
     rp2350_baudrate = get_long("rp2350_baudrate", 115200);
     rp2350_port = get_string("rp2350_port", "COM0");
@@ -945,6 +977,21 @@ bool Config::saveConfig(const std::string& filename)
         << "arduino_port = " << arduino_port << "\n"
         << "arduino_16_bit_mouse = " << (arduino_16_bit_mouse ? "true" : "false") << "\n"
         << "arduino_enable_keys = " << (arduino_enable_keys ? "true" : "false") << "\n\n";
+
+    file << "# ESP32-S3 HID bridge\n"
+        << "esp32_com_port = " << esp32_com_port << "\n"
+        << "esp32_baud_rate = " << (esp32_baud_rate > 0 ? esp32_baud_rate : 921600) << "\n"
+        << "esp32_mouse_mode = " << (esp32_mouse_mode ? "true" : "false") << "\n"
+        << "esp32_stick_deadzone = " << std::clamp(esp32_stick_deadzone, 0, 30) << "\n"
+        << "esp32_stick_gain = " << std::clamp(esp32_stick_gain, 10, 250) << "\n"
+        << "esp32_ema_smoothing = " << std::clamp(esp32_ema_smoothing, 0, 90) << "\n"
+        << "esp32_response_curve = " << std::clamp(esp32_response_curve, 0, 2) << "\n"
+        << "esp32_min_output_boost = " << std::clamp(esp32_min_output_boost, 0, 32) << "\n"
+        << "esp32_max_step_clamp = " << std::clamp(esp32_max_step_clamp, 10, 127) << "\n"
+        << "esp32_rapid_fire = " << (esp32_rapid_fire ? "true" : "false") << "\n"
+        << "esp32_burst_ms = " << std::clamp(esp32_burst_ms, 10, 250) << "\n"
+        << "esp32_activation_button = " << std::clamp(esp32_activation_button, 0, 8) << "\n"
+        << "esp32_auto_reconnect = " << (esp32_auto_reconnect ? "true" : "false") << "\n\n";
 
     // RP2350
     file << "# RP2350\n"
@@ -1322,6 +1369,9 @@ bool Config::sameInputDeviceSettings(const Config& other) const
 {
 #define SAME(field) if(field!=other.field)return false
     SAME(input_method);SAME(arduino_baudrate);SAME(arduino_port);SAME(arduino_16_bit_mouse);SAME(arduino_enable_keys);
+    SAME(esp32_com_port);SAME(esp32_baud_rate);SAME(esp32_mouse_mode);SAME(esp32_stick_deadzone);SAME(esp32_stick_gain);
+    SAME(esp32_ema_smoothing);SAME(esp32_response_curve);SAME(esp32_min_output_boost);SAME(esp32_max_step_clamp);
+    SAME(esp32_rapid_fire);SAME(esp32_burst_ms);SAME(esp32_activation_button);SAME(esp32_auto_reconnect);
     SAME(rp2350_baudrate);SAME(rp2350_port);SAME(rp2350_16_bit_mouse);SAME(rp2350_enable_keys);
     SAME(teensy_hid_serial);SAME(teensy_hid_vid_filter);SAME(teensy_hid_pid_filter);SAME(teensy_hid_usage_page);SAME(teensy_hid_usage_id);
     SAME(teensy_hid_open_index);SAME(teensy_hid_packet_timeout_ms);SAME(teensy_hid_reconnect_interval_ms);
@@ -1337,6 +1387,9 @@ bool Config::reloadApplicationSettings(const std::string& filename)
     Config next=*this;if(!next.loadConfig(filename))return false;
 #define COPY(field) field=next.field
     COPY(input_method);COPY(arduino_baudrate);COPY(arduino_port);COPY(arduino_16_bit_mouse);COPY(arduino_enable_keys);
+    COPY(esp32_com_port);COPY(esp32_baud_rate);COPY(esp32_mouse_mode);COPY(esp32_stick_deadzone);COPY(esp32_stick_gain);
+    COPY(esp32_ema_smoothing);COPY(esp32_response_curve);COPY(esp32_min_output_boost);COPY(esp32_max_step_clamp);
+    COPY(esp32_rapid_fire);COPY(esp32_burst_ms);COPY(esp32_activation_button);COPY(esp32_auto_reconnect);
     COPY(rp2350_baudrate);COPY(rp2350_port);COPY(rp2350_16_bit_mouse);COPY(rp2350_enable_keys);
     COPY(teensy_hid_serial);COPY(teensy_hid_vid_filter);COPY(teensy_hid_pid_filter);COPY(teensy_hid_usage_page);COPY(teensy_hid_usage_id);
     COPY(teensy_hid_open_index);COPY(teensy_hid_packet_timeout_ms);COPY(teensy_hid_reconnect_interval_ms);

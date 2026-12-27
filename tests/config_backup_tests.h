@@ -201,3 +201,90 @@ inline void configFailedSavePreservesBackup()
     check(settings.restoreConfigBackup() && settings.capture_fps == 120,
         "Retry did not preserve the captured baseline");
 }
+
+inline void esp32SettingsPersistAndRestore()
+{
+    namespace fs = std::filesystem;
+    const auto directory = fs::path("config_esp32_test_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directory(directory);
+    struct Cleanup
+    {
+        fs::path path;
+        ~Cleanup() { std::error_code error; fs::remove_all(path, error); }
+    } cleanup{directory};
+    auto check = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    Config direct;
+    check(direct.esp32_com_port == "Auto" && direct.esp32_baud_rate == 921600 &&
+        !direct.esp32_mouse_mode && direct.esp32_stick_deadzone == 4 &&
+        direct.esp32_stick_gain == 100 && direct.esp32_ema_smoothing == 25 &&
+        direct.esp32_response_curve == 0 && direct.esp32_min_output_boost == 0 &&
+        direct.esp32_max_step_clamp == 127 && !direct.esp32_rapid_fire &&
+        direct.esp32_burst_ms == 40 && direct.esp32_activation_button == 1 &&
+        direct.esp32_auto_reconnect,
+        "Direct Config construction left ESP32 settings uninitialized");
+    const auto path = directory / "config.ini";
+    Config settings{};
+    check(settings.loadConfig(path.string()), "Could not create ESP32 settings config");
+    check(settings.esp32_com_port == "Auto" && settings.esp32_baud_rate == 921600 &&
+        !settings.esp32_mouse_mode && settings.esp32_stick_deadzone == 4 &&
+        settings.esp32_stick_gain == 100 && settings.esp32_ema_smoothing == 25 &&
+        settings.esp32_response_curve == 0 && settings.esp32_min_output_boost == 0 &&
+        settings.esp32_max_step_clamp == 127 && !settings.esp32_rapid_fire &&
+        settings.esp32_burst_ms == 40 && settings.esp32_activation_button == 1 &&
+        settings.esp32_auto_reconnect, "ESP32 settings defaults differ from the bridge defaults");
+
+    settings.esp32_com_port = "COM7";
+    settings.esp32_baud_rate = 460800;
+    settings.esp32_mouse_mode = true;
+    settings.esp32_stick_deadzone = 12;
+    settings.esp32_stick_gain = 180;
+    settings.esp32_ema_smoothing = 60;
+    settings.esp32_response_curve = 2;
+    settings.esp32_min_output_boost = 10;
+    settings.esp32_max_step_clamp = 96;
+    settings.esp32_rapid_fire = true;
+    settings.esp32_burst_ms = 120;
+    settings.esp32_activation_button = 5;
+    settings.esp32_auto_reconnect = false;
+    check(settings.saveConfig(path.string()), "Could not save ESP32 settings");
+    Config loaded{};
+    check(loaded.loadConfig(path.string()) &&
+        loaded.esp32_com_port == "COM7" && loaded.esp32_baud_rate == 460800 &&
+        loaded.esp32_mouse_mode && loaded.esp32_stick_deadzone == 12 &&
+        loaded.esp32_stick_gain == 180 && loaded.esp32_ema_smoothing == 60 &&
+        loaded.esp32_response_curve == 2 && loaded.esp32_min_output_boost == 10 &&
+        loaded.esp32_max_step_clamp == 96 && loaded.esp32_rapid_fire &&
+        loaded.esp32_burst_ms == 120 && loaded.esp32_activation_button == 5 &&
+        !loaded.esp32_auto_reconnect, "ESP32 settings did not survive a config reload");
+
+    Config::SaveBaseline baseline;
+    check(loaded.captureSaveBaseline(baseline, path.string()), "Could not capture ESP32 backup baseline");
+    loaded.esp32_com_port = "COM9";
+    loaded.esp32_stick_gain = 25;
+    loaded.esp32_auto_reconnect = true;
+    check(loaded.saveConfigWithBackup(baseline, path.string()) &&
+        loaded.restoreConfigBackup(path.string()) &&
+        loaded.esp32_com_port == "COM7" && loaded.esp32_stick_gain == 180 &&
+        !loaded.esp32_auto_reconnect,
+        "ESP32 settings were not restored with the config backup");
+
+    { std::ofstream legacy(path); legacy << "capture_fps = 60\n"; }
+    check(loaded.loadConfig(path.string()) &&
+        loaded.esp32_com_port == "Auto" && loaded.esp32_baud_rate == 921600 &&
+        !loaded.esp32_mouse_mode && loaded.esp32_stick_deadzone == 4 &&
+        loaded.esp32_stick_gain == 100 && loaded.esp32_ema_smoothing == 25 &&
+        loaded.esp32_response_curve == 0 && loaded.esp32_min_output_boost == 0 &&
+        loaded.esp32_max_step_clamp == 127 && !loaded.esp32_rapid_fire &&
+        loaded.esp32_burst_ms == 40 && loaded.esp32_activation_button == 1 &&
+        loaded.esp32_auto_reconnect,
+        "A legacy config without ESP32 keys did not load compatible defaults");
+
+    { std::ofstream invalid(path); invalid << "esp32_stick_deadzone = 99\n"
+        "esp32_stick_gain = 0\nesp32_activation_button = 9\n"; }
+    check(loaded.loadConfig(path.string()) && loaded.esp32_stick_deadzone == 30 &&
+        loaded.esp32_stick_gain == 10 && loaded.esp32_activation_button == 8,
+        "Out-of-range ESP32 settings were not clamped");
+}
