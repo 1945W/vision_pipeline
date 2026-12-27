@@ -336,6 +336,91 @@ bool DirectMLDetector::tryInitializeModel(
             newSession = Ort::Session(env, model_path_wide.c_str(), options);
         }
 
+        auto newIoBinding = std::make_unique<Ort::IoBinding>(newSession);
+        std::vector<Ort::Value> newBoundOutputTensors;
+        std::vector<std::vector<float, InferenceAlignedAllocator<float, 64>>> newOutputTensorValues;
+        std::vector<std::vector<int64_t>> newOutputShapes;
+        cv::Mat newPreprocessResizeBuffer;
+        bool newOutputsPrebound = true;
+        std::vector<float, InferenceAlignedAllocator<float, 64>> newInputTensorValues;
+        std::vector<uint16_t, InferenceAlignedAllocator<uint16_t, 64>> newInputTensorHalfValues;
+        Ort::Value newInputTensor{ nullptr };
+        std::array<int64_t, 4> newBoundInputShape{};
+        bool newHasBoundInputShape = false;
+        newBoundOutputTensors.reserve(outputCount);
+        newOutputTensorValues.reserve(outputCount);
+        newOutputShapes.reserve(outputCount);
+        for (size_t i = 0; i < outputCount; ++i)
+        {
+            const auto outputInfo = newSession.GetOutputTypeInfo(i).GetTensorTypeAndShapeInfo();
+            const auto outputShape = outputInfo.GetShape();
+            newOutputShapes.push_back(outputShape);
+            bool staticFloatOutput = outputInfo.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT;
+            size_t outputElements = 1;
+            for (const int64_t dimension : outputShape)
+            {
+                if (dimension <= 0 ||
+                    static_cast<uint64_t>(dimension) > std::numeric_limits<size_t>::max() / outputElements)
+                {
+                    staticFloatOutput = false;
+                    break;
+                }
+                outputElements *= static_cast<size_t>(dimension);
+            }
+
+            if (staticFloatOutput)
+            {
+                newOutputTensorValues.emplace_back(outputElements);
+                auto& values = newOutputTensorValues.back();
+                newBoundOutputTensors.push_back(Ort::Value::CreateTensor<float>(
+                    memory_info, values.data(), values.size(), outputShape.data(), outputShape.size()));
+                newIoBinding->BindOutput(newOutputNames[i].c_str(), newBoundOutputTensors.back());
+            }
+            else
+            {
+                newIoBinding->BindOutput(newOutputNames[i].c_str(), memory_info);
+                newOutputsPrebound = false;
+            }
+        }
+
+        if (newInputShape.size() == 4 && newInputShape[1] == 3 &&
+            newModelInputH > 0 && newModelInputW > 0)
+        {
+            newPreprocessResizeBuffer.create(
+                newModelInputH,
+                newModelInputW,
+                CV_8UC3);
+            const int64_t initialBatch = newInputShape[0] > 0 ? newInputShape[0] : 1;
+            newBoundInputShape = { initialBatch, 3, newModelInputH, newModelInputW };
+            size_t initialElements = 1;
+            for (const int64_t dimension : newBoundInputShape)
+            {
+                if (static_cast<uint64_t>(dimension) > std::numeric_limits<size_t>::max() / initialElements)
+                    throw std::runtime_error("Model input tensor is too large to allocate.");
+                initialElements *= static_cast<size_t>(dimension);
+            }
+            if (newInputElementType == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16)
+            {
+                newInputTensorHalfValues.resize(initialElements);
+                newInputTensor = Ort::Value::CreateTensor(
+                    memory_info, newInputTensorHalfValues.data(), newInputTensorHalfValues.size() * sizeof(uint16_t),
+                    newBoundInputShape.data(), newBoundInputShape.size(), ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16);
+            }
+            else
+            {
+                newInputTensorValues.resize(initialElements);
+                newInputTensor = Ort::Value::CreateTensor<float>(
+                    memory_info, newInputTensorValues.data(), newInputTensorValues.size(),
+                    newBoundInputShape.data(), newBoundInputShape.size());
+            }
+            newIoBinding->BindInput(newInputName.c_str(), newInputTensor);
+            newHasBoundInputShape = true;
+        }
+
+        io_binding.reset();
+        input_tensor = Ort::Value{ nullptr };
+        bound_output_tensors.clear();
+        output_tensor_values.clear();
         session = std::move(newSession);
         input_name = std::move(newInputName);
         output_names = std::move(newOutputNames);
@@ -356,12 +441,23 @@ bool DirectMLDetector::tryInitializeModel(
         offset_output_index = newOffsetOutputIndex;
         sunpoint_raw_output = newSunpointRawOutput;
         using_directml_provider = useDirectML;
-        input_tensor = Ort::Value{ nullptr };
-        bound_input_shape.clear();
-        io_binding = std::make_unique<Ort::IoBinding>(session);
-        io_binding->ClearBoundOutputs();
-        for (const auto& name : output_names)
-            io_binding->BindOutput(name.c_str(), memory_info);
+        input_tensor_values = std::move(newInputTensorValues);
+        input_tensor_half_values = std::move(newInputTensorHalfValues);
+        input_tensor = std::move(newInputTensor);
+        bound_input_shape = newBoundInputShape;
+        has_bound_input_shape = newHasBoundInputShape;
+        bound_output_tensors = std::move(newBoundOutputTensors);
+        output_tensor_values = std::move(newOutputTensorValues);
+        output_shapes = std::move(newOutputShapes);
+        preprocessResizeBuffer = std::move(newPreprocessResizeBuffer);
+        outputs_prebound = newOutputsPrebound;
+        if (!output_shapes.empty() && output_shapes.front().size() == 3 &&
+            output_shapes.front()[1] > 0 && output_shapes.front()[2] > 0)
+        {
+            candidate_buffer.reserve(static_cast<size_t>(
+                std::max(output_shapes.front()[1], output_shapes.front()[2])));
+        }
+        io_binding = std::move(newIoBinding);
         model_ready.store(true);
 
         std::cout << "[DML] Model initialized with " << providerLabel
@@ -490,12 +586,18 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
     const size_t frameTensorSize =
         static_cast<size_t>(3) * static_cast<size_t>(Object_h) * static_cast<size_t>(Object_w);
     const size_t tensorElements = batch_size * frameTensorSize;
-    std::vector<int64_t> ort_input_shape{
+    const std::array<int64_t, 4> ort_input_shape{
         static_cast<int64_t>(batch_size),
         3,
         static_cast<int64_t>(Object_h),
         static_cast<int64_t>(Object_w)
     };
+    if (!has_bound_input_shape || bound_input_shape != ort_input_shape)
+    {
+        io_binding->ClearBoundInputs();
+        input_tensor = Ort::Value{ nullptr };
+        has_bound_input_shape = false;
+    }
 
     if (input_is_float16)
     {
@@ -512,7 +614,7 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
     }
     auto t1 = std::chrono::steady_clock::now();
 
-    if (bound_input_shape != ort_input_shape)
+    if (!has_bound_input_shape)
     {
         if (input_is_float16)
         {
@@ -529,6 +631,7 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
         io_binding->ClearBoundInputs();
         io_binding->BindInput(input_name.c_str(), input_tensor);
         bound_input_shape = ort_input_shape;
+        has_bound_input_shape = true;
     }
 
     if (output_name_ptrs.empty())
@@ -538,9 +641,16 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
     }
 
     auto t2 = std::chrono::steady_clock::now();
+    io_binding->SynchronizeInputs();
     session.Run(Ort::RunOptions{ nullptr }, *io_binding);
     io_binding->SynchronizeOutputs();
-    auto output_tensors = io_binding->GetOutputValues();
+    std::vector<Ort::Value> allocatedOutputTensors;
+    const std::vector<Ort::Value>* outputTensors = &bound_output_tensors;
+    if (!outputs_prebound)
+    {
+        allocatedOutputTensors = io_binding->GetOutputValues();
+        outputTensors = &allocatedOutputTensors;
+    }
     auto t3 = std::chrono::steady_clock::now();
 
     std::vector<std::vector<Detection>> batchDetections(batch_size);
@@ -562,22 +672,40 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
             return empty;
         }
 
-        float* heatData = output_tensors[heatIdx].GetTensorMutableData<float>();
-        float* boxData = output_tensors[boxIdx].GetTensorMutableData<float>();
-        float* offsetData = output_tensors[offsetIdx].GetTensorMutableData<float>();
-        std::vector<int64_t> heatShape = output_tensors[heatIdx].GetTensorTypeAndShapeInfo().GetShape();
-        std::vector<int64_t> boxShape = output_tensors[boxIdx].GetTensorTypeAndShapeInfo().GetShape();
-        std::vector<int64_t> offsetShape = output_tensors[offsetIdx].GetTensorTypeAndShapeInfo().GetShape();
+        float* heatData = (*outputTensors)[heatIdx].GetTensorMutableData<float>();
+        float* boxData = (*outputTensors)[boxIdx].GetTensorMutableData<float>();
+        float* offsetData = (*outputTensors)[offsetIdx].GetTensorMutableData<float>();
+        std::vector<int64_t> dynamicHeatShape;
+        std::vector<int64_t> dynamicBoxShape;
+        std::vector<int64_t> dynamicOffsetShape;
+        const auto* heatShape = &output_shapes[heatIdx];
+        const auto* boxShape = &output_shapes[boxIdx];
+        const auto* offsetShape = &output_shapes[offsetIdx];
+        if (std::any_of(heatShape->begin(), heatShape->end(), [](int64_t dim) { return dim <= 0; }))
+        {
+            dynamicHeatShape = (*outputTensors)[heatIdx].GetTensorTypeAndShapeInfo().GetShape();
+            heatShape = &dynamicHeatShape;
+        }
+        if (std::any_of(boxShape->begin(), boxShape->end(), [](int64_t dim) { return dim <= 0; }))
+        {
+            dynamicBoxShape = (*outputTensors)[boxIdx].GetTensorTypeAndShapeInfo().GetShape();
+            boxShape = &dynamicBoxShape;
+        }
+        if (std::any_of(offsetShape->begin(), offsetShape->end(), [](int64_t dim) { return dim <= 0; }))
+        {
+            dynamicOffsetShape = (*outputTensors)[offsetIdx].GetTensorTypeAndShapeInfo().GetShape();
+            offsetShape = &dynamicOffsetShape;
+        }
 
         for (size_t b = 0; b < batch_size; ++b)
         {
             std::vector<Detection> detections = decodeSunPointRaw(
                 heatData,
-                heatShape,
+                *heatShape,
                 boxData,
-                boxShape,
+                *boxShape,
                 offsetData,
-                offsetShape,
+                *offsetShape,
                 static_cast<int>(b),
                 Object_w,
                 Object_h,
@@ -611,10 +739,16 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
         return batchDetections;
     }
 
-    float* outData = output_tensors.front().GetTensorMutableData<float>();
-    Ort::TensorTypeAndShapeInfo outInfo = output_tensors.front().GetTensorTypeAndShapeInfo();
-    std::vector<int64_t> outShape = outInfo.GetShape(); // [B, rows, cols]
-    if (outShape.size() < 3)
+    float* outData = outputTensors->front().GetTensorMutableData<float>();
+    Ort::TensorTypeAndShapeInfo outInfo = outputTensors->front().GetTensorTypeAndShapeInfo();
+    std::vector<int64_t> dynamicOutputShape;
+    const std::vector<int64_t>* outShape = &output_shapes.front();
+    if (std::any_of(outShape->begin(), outShape->end(), [](int64_t dim) { return dim <= 0; }))
+    {
+        dynamicOutputShape = outInfo.GetShape();
+        outShape = &dynamicOutputShape;
+    }
+    if (outShape->size() < 3)
     {
         std::cerr << "[DirectMLDetector] Unexpected output tensor rank." << std::endl;
         return empty;
@@ -622,7 +756,7 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
 
     int rows = 0;
     int cols = 0;
-    if (!tryInt64ToInt(outShape[1], &rows) || !tryInt64ToInt(outShape[2], &cols) || rows <= 0 || cols <= 0)
+    if (!tryInt64ToInt((*outShape)[1], &rows) || !tryInt64ToInt((*outShape)[2], &cols) || rows <= 0 || cols <= 0)
     {
         std::cerr << "[DirectMLDetector] Output tensor dimensions are invalid." << std::endl;
         return empty;
@@ -635,8 +769,9 @@ std::vector<std::vector<Detection>> DirectMLDetector::detectBatch(const std::vec
         const float* ptr = outData + b * rows * cols;
         std::vector<Detection> detections;
 
-        std::vector<int64_t> shp = { static_cast<int64_t>(rows), static_cast<int64_t>(cols) };
-        postProcessYoloDMLInto(ptr, shp, num_classes, conf_thr, nms_thr, max_detections, candidate_buffer, &nmsTimeTmp);
+        yolo_output_shape[0] = rows;
+        yolo_output_shape[1] = cols;
+        postProcessYoloDMLInto(ptr, yolo_output_shape, num_classes, conf_thr, nms_thr, max_detections, candidate_buffer, &nmsTimeTmp);
         detections = candidate_buffer;
 
         if (Object_w != frames[b].cols || Object_h != frames[b].rows)

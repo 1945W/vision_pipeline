@@ -27,6 +27,24 @@ if(NOT WIN32)
     target_include_directories(esp32_firmware_host_tests PRIVATE firmware/esp32_s3/tests/fakes/host firmware/esp32_s3/tests/fakes)
     target_compile_definitions(esp32_firmware_host_tests PRIVATE ENABLE_USB_HOST_VICTRIX)
     add_test(NAME esp32_firmware_host_regressions COMMAND esp32_firmware_host_tests)
+    find_package(OpenCV QUIET COMPONENTS core imgproc dnn)
+    if(OpenCV_FOUND)
+        add_executable(inference_hotpath_tests
+            tests/inference_hotpath_tests.cpp
+            vision_pipeline/object_detection/inference_hotpath.cpp
+            vision_pipeline/object_detection/postProcess.cpp)
+        target_compile_features(inference_hotpath_tests PRIVATE cxx_std_20)
+        target_include_directories(inference_hotpath_tests PRIVATE
+            vision_pipeline vision_pipeline/object_detection ${OpenCV_INCLUDE_DIRS})
+        target_link_libraries(inference_hotpath_tests PRIVATE ${OpenCV_LIBS})
+        if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(inference_hotpath_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(inference_hotpath_tests PRIVATE -fsanitize=address,undefined)
+        endif()
+        add_test(NAME inference_hotpath_regressions COMMAND inference_hotpath_tests)
+    else()
+        message(WARNING "Skipping inference_hotpath_regressions because OpenCV was not found.")
+    endif()
     return()
 endif()
 
@@ -740,6 +758,7 @@ if(BUILD_TESTING)
             MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
         target_compile_options(inference_hotpath_tests PRIVATE /W3 /sdl /permissive- /EHsc)
     endif()
+    add_dependencies(inference_hotpath_tests ai)
     add_test(NAME inference_hotpath_regressions COMMAND inference_hotpath_tests)
     set_tests_properties(inference_hotpath_regressions PROPERTIES TIMEOUT 30)
     # Exercise the actual canvas with queued ImGui input, without a native

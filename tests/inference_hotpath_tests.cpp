@@ -170,8 +170,15 @@ void compareDecoderCase(int classes, int anchors, bool featureMajor)
         : std::vector<int64_t>{ anchors, features };
     std::vector<Detection> expected = referenceDecode(output, anchors, classes, featureMajor, threshold, nmsThreshold);
     std::vector<Detection> actual;
+    size_t stableCapacity = 0;
     for (int iteration = 0; iteration < 200; ++iteration)
+    {
         postProcessYoloDMLInto(output.data(), shape, classes, threshold, nmsThreshold, 100, actual);
+        if (iteration == 0)
+            stableCapacity = actual.capacity();
+        else
+            require(actual.capacity() == stableCapacity, "YOLO candidate buffer reallocated during reuse");
+    }
 
     require(actual.size() == expected.size(), "YOLO decoder detection count differs from reference");
     for (size_t i = 0; i < expected.size(); ++i)
@@ -193,12 +200,17 @@ void checkRepeatedPreprocessing()
     cv::Mat resized;
     std::vector<float, InferenceAlignedAllocator<float, 64>> tensor(3 * 16 * 16);
     const float* previous = nullptr;
+    const unsigned char* previousResizeBuffer = nullptr;
     for (int i = 0; i < 200; ++i)
     {
         InferenceHotPath::preprocess(frame, resized, tensor.data(), 16, 16);
         if (previous)
+        {
             require(std::equal(tensor.begin(), tensor.end(), previous), "Repeated preprocessing changed its output");
+            require(resized.data == previousResizeBuffer, "Preprocessing resize storage was reallocated");
+        }
         previous = tensor.data();
+        previousResizeBuffer = resized.data;
     }
 }
 }
