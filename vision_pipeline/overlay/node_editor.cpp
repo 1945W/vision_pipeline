@@ -5274,6 +5274,10 @@ bool NodeEditor_ApplyAllyPanelSettings(const Config& settings,int bodyClass,
                 changed|=setQuickParameter(node,"tracking_smoothing",settings.tracking_smoothing);
                 changed|=setQuickParameter(node,"target_deadzone",settings.target_deadzone);
                 changed|=setQuickParameter(node,"target_switch_delay_ms",settings.target_switch_delay_ms);
+                changed|=setQuickParameter(node,"target_y_anchor",settings.target_y_anchor);
+                changed|=setQuickParameter(node,"target_stickiness",settings.target_stickiness);
+                changed|=setQuickParameter(node,"action_zone_width",settings.action_zone_width);
+                changed|=setQuickParameter(node,"action_zone_height",settings.action_zone_height);
                 changed|=setQuickParameter(node,"confidence_threshold",settings.confidence_threshold);
                 changed|=setQuickParameter(node,"sticky_lock",settings.sticky_lock);
             }
@@ -5304,6 +5308,7 @@ bool NodeEditor_ApplyAllyPanelSettings(const Config& settings,int bodyClass,
             if(node.kind==NodeGraph::NodeKind::Inference)
             {
                 changed|=setQuickText(node,"model_path",settings.ai_model);
+                changed|=setQuickText(node,"backend",settings.backend);
                 changed|=setQuickParameter(node,"fixed_input_size",settings.fixed_input_size?1.0:0.0);
                 changed|=setQuickParameter(node,"confidence_threshold",
                     settings.confidence_threshold*(hasTracker?
