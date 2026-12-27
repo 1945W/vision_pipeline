@@ -81,6 +81,7 @@ private:
         std::chrono::steady_clock::time_point time{};
         tracking::trackingKalman2D kalman;
         double lookaheadSec = 0.0;
+        NodeGraph::Point camera;
     };
     std::unordered_map<int, PredictionNodeState> graphPredictionStates;
     std::unordered_map<int, bool> graphDeadzoneLocks;
@@ -151,10 +152,20 @@ private:
 
     mutable std::mutex motionCompensationMutex;
     std::deque<MotionCompensationSample> motionCompensationTrail;
+    std::deque<MotionCompensationSample> dispatchedMotionTrail;
+    double dispatchedX = 0.0, dispatchedY = 0.0;
+    double dispatchedBaseX = 0.0, dispatchedBaseY = 0.0;
+    double dispatchedVelocityX = 0.0, dispatchedVelocityY = 0.0;
     void recordMotionCompensationStep(int dx, int dy, double pixelScaleX = 0.0, double pixelScaleY = 0.0);
     void pruneMotionCompensationTrailLocked(const std::chrono::steady_clock::time_point& now);
 
 public:
+    struct SmartSettings
+    {
+        bool enabled = false;
+        double actuatorDelayMs = 22.0, velocityFeedforward = 0.85;
+        double errorDamping = 0.15, kalmanNisGain = 0.35;
+    };
     explicit MouseThread(int resolution, IMouseInput* mouseInputDevice = nullptr);
     ~MouseThread();
     // Capture geometry is supplied by the control loop. Tuning belongs to nodes.
@@ -171,11 +182,22 @@ public:
         NodeGraph::Point calibration = {});
     NodeGraph::Movement graphWindMotion(int nodeKey, const NodeGraph::Movement& movement,
         const NodeGraph::Node& node);
-    std::pair<double, double> graphPredict(int nodeKey, double pointX, double pointY,
+    NodeGraph::Point graphPredict(int nodeKey, NodeGraph::Point point,
         std::chrono::steady_clock::time_point observationTime, const NodeGraph::Node& node,
-        double lookahead, bool reset);
+        double lookahead, bool reset, const SmartSettings& smart);
+    std::pair<double, double> graphPredict(int nodeKey, double x, double y,
+        std::chrono::steady_clock::time_point time, const NodeGraph::Node& node,
+        double lookahead, bool reset)
+    {
+        const auto result = graphPredict(nodeKey, {x,y}, time, node, lookahead, reset, SmartSettings{});
+        return {result.x,result.y};
+    }
     NodeGraph::MotionData graphEstimateMotion(int nodeKey,NodeGraph::Point point,
-        std::chrono::steady_clock::time_point observationTime,const NodeGraph::Node& node,bool reset);
+        std::chrono::steady_clock::time_point observationTime,const NodeGraph::Node& node,bool reset,
+        const SmartSettings& smart);
+    NodeGraph::MotionData graphEstimateMotion(int key, NodeGraph::Point point,
+        std::chrono::steady_clock::time_point time, const NodeGraph::Node& node, bool reset)
+    { return graphEstimateMotion(key, point, time, node, reset, SmartSettings{}); }
     std::vector<std::pair<double,double>> graphFuturePositions(int nodeKey, int frames) const;
     void retainGraphStates(const std::vector<int>& predictionKeys, const std::vector<int>& windKeys);
     void dispatchGraphMovement(const NodeGraph::Movement& movement);
@@ -192,6 +214,8 @@ public:
     std::vector<std::pair<double, double>> getWindDebugTrail();
     std::pair<double, double> getMotionCompensationSince(
         std::chrono::steady_clock::time_point since) const;
+    NodeGraph::Point dispatchedPositionAt(std::chrono::steady_clock::time_point time) const;
+    NodeGraph::Point dispatchedVelocity() const;
 
     void setMouseInput(IMouseInput* newMouseInput);
 

@@ -15,6 +15,10 @@ struct trackingKalmanSettings
     double velocity_damping = 0.08;
     double max_velocity = 20000.0;
     int warmup_frames = 2;
+    bool adaptive_nis_enabled = false;
+    double adaptive_nis_gain = 0.35;
+    double adaptive_nis_ema_alpha = 0.25;
+    double tracker_smoothing_hint = 0.0;
 };
 
 struct trackingKalmanTelemetry
@@ -44,6 +48,8 @@ public:
 
     void setSettings(const trackingKalmanSettings& settings)
     {
+        if (settings_.adaptive_nis_enabled != settings.adaptive_nis_enabled)
+            nisEma_ = 2.0;
         settings_ = clampSettings(settings);
         warmupRemaining_ = std::clamp(warmupRemaining_, 0, settings_.warmup_frames);
     }
@@ -60,6 +66,7 @@ public:
         initialized_ = false;
         hasLastMeasurement_ = false;
         warmupRemaining_ = settings_.warmup_frames;
+        nisEma_ = 2.0;
     }
 
     bool initialized() const
@@ -135,8 +142,36 @@ public:
             return telemetry;
         }
 
-        const double innovationX = updateAxis(xAxis_, measurementX, clampedDt);
-        const double innovationY = updateAxis(yAxis_, measurementY, clampedDt);
+        double innovationX;
+        double innovationY;
+        if (settings_.adaptive_nis_enabled)
+        {
+            predictAxisState(xAxis_, clampedDt, 0.0);
+            predictAxisState(yAxis_, clampedDt, 0.0);
+            innovationX = measurementX - xAxis_.position;
+            innovationY = measurementY - yAxis_.position;
+            const double sx = std::max(1e-9, xAxis_.p00 + settings_.measurement_noise);
+            const double sy = std::max(1e-9, yAxis_.p00 + settings_.measurement_noise);
+            const double nis = innovationX * innovationX / sx + innovationY * innovationY / sy;
+            const double alpha = settings_.adaptive_nis_ema_alpha;
+            nisEma_ = (1.0 - alpha) * nisEma_ + alpha * nis;
+            const double threshold = 2.5 / (1.0 + 0.5 * settings_.tracker_smoothing_hint);
+            const double multiplier = std::clamp(
+                1.0 + settings_.adaptive_nis_gain * std::max(0.0, nisEma_ - threshold),
+                1.0, 50000.0 / settings_.process_noise_velocity);
+            const double growth = settings_.process_noise_velocity * multiplier * clampedDt;
+            xAxis_.p11 += growth;
+            yAxis_.p11 += growth;
+            correctAxis(xAxis_, innovationX);
+            correctAxis(yAxis_, innovationY);
+            stabilizeCovariance(xAxis_);
+            stabilizeCovariance(yAxis_);
+        }
+        else
+        {
+            innovationX = updateAxis(xAxis_, measurementX, clampedDt);
+            innovationY = updateAxis(yAxis_, measurementY, clampedDt);
+        }
 
         lastMeasurementX_ = measurementX;
         lastMeasurementY_ = measurementY;
@@ -167,6 +202,9 @@ private:
         out.velocity_damping = std::clamp(out.velocity_damping, 0.0, 3.0);
         out.max_velocity = std::clamp(out.max_velocity, 100.0, 60000.0);
         out.warmup_frames = std::clamp(out.warmup_frames, 0, 20);
+        out.adaptive_nis_gain = std::isfinite(out.adaptive_nis_gain) ? std::max(0.0, out.adaptive_nis_gain) : 0.35;
+        out.adaptive_nis_ema_alpha = std::isfinite(out.adaptive_nis_ema_alpha) ? std::clamp(out.adaptive_nis_ema_alpha, 0.0, 1.0) : 0.25;
+        out.tracker_smoothing_hint = std::isfinite(out.tracker_smoothing_hint) ? std::max(0.0, out.tracker_smoothing_hint) : 0.0;
         return out;
     }
 
@@ -204,9 +242,18 @@ private:
         hasLastMeasurement_ = true;
         lastMeasurementX_ = measurementX;
         lastMeasurementY_ = measurementY;
+        nisEma_ = 2.0;
     }
 
     double updateAxis(AxisState& axis, double measurement, double dt)
+    {
+        predictAxisState(axis, dt, settings_.process_noise_velocity);
+        const double innovation = measurement - axis.position;
+        correctAxis(axis, innovation);
+        return innovation;
+    }
+
+    void predictAxisState(AxisState& axis, double dt, double velocityNoise)
     {
         const double dampingFactor = std::exp(-settings_.velocity_damping * dt);
         axis.position += axis.velocity * dt;
@@ -220,9 +267,11 @@ private:
         axis.p00 = oldP00 + dt * (oldP01 + oldP10 + dt * oldP11) + settings_.process_noise_position * dt;
         axis.p01 = oldP01 + dt * oldP11;
         axis.p10 = oldP10 + dt * oldP11;
-        axis.p11 = oldP11 + settings_.process_noise_velocity * dt;
+        axis.p11 = oldP11 + velocityNoise * dt;
+    }
 
-        const double innovation = measurement - axis.position;
+    void correctAxis(AxisState& axis, double innovation)
+    {
         const double s = std::max(1e-9, axis.p00 + settings_.measurement_noise);
         const double k0 = axis.p00 / s;
         const double k1 = axis.p10 / s;
@@ -241,7 +290,17 @@ private:
         axis.p10 = p10 - k1 * p00;
         axis.p11 = std::max(1e-9, p11 - k1 * p01);
 
-        return innovation;
+    }
+
+    static void stabilizeCovariance(AxisState& axis)
+    {
+        axis.p00 = std::max(1e-9, axis.p00);
+        axis.p11 = std::max(1e-9, axis.p11);
+        if (axis.p00 * axis.p11 - axis.p01 * axis.p10 < 1e-12)
+        {
+            axis.p00 += 1e-6;
+            axis.p11 += 1e-6;
+        }
     }
 
     trackingKalmanTelemetry buildTelemetry(
@@ -289,5 +348,6 @@ private:
     int warmupRemaining_ = 0;
     double lastMeasurementX_ = 0.0;
     double lastMeasurementY_ = 0.0;
+    double nisEma_ = 2.0;
 };
 } // namespace tracking

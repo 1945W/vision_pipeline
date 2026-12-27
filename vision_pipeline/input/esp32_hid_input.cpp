@@ -5,11 +5,13 @@
 #include <array>
 #include <chrono>
 #include <cctype>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <iterator>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -186,6 +188,8 @@ struct Esp32HidInput::Impl
         bool down = false, release = false;
         Clock::time_point dispatchEnqueuedAt = Clock::now();
         double captureToControlMs = 0.0;
+        bool heartbeat = false;
+        bool correction = false;
     };
     explicit Impl(const Esp32Settings& initial, std::unique_ptr<Esp32SerialTransport> serial)
         : settings(initial), transport(std::move(serial)), worker(&Impl::run, this) {}
@@ -238,8 +242,45 @@ struct Esp32HidInput::Impl
     {
         std::array<std::uint8_t, 16> frame{};
         frame[0] = 0xaa; frame[1] = 0x55;
-        const auto dx = static_cast<std::uint16_t>(static_cast<std::int16_t>(bound(command.dx, -32767, 32767)));
-        const auto dy = static_cast<std::uint16_t>(static_cast<std::int16_t>(bound(command.dy, -32767, 32767)));
+        int commandDx = command.dx;
+        int commandDy = command.dy;
+        if (command.release)
+        {
+            resetPrecompensation();
+        }
+        else if (command.heartbeat)
+        {
+            if (lastPrecompensatedAt != Clock::time_point{} &&
+                std::chrono::duration<double>(command.dispatchEnqueuedAt - lastPrecompensatedAt).count() > 0.140)
+                resetPrecompensation();
+        }
+        else if (!command.correction)
+        {
+            // Button and handshake frames do not represent a new stick target.
+        }
+        else if (s.smartControlMode && s.smartEsp32InverseCurve && !s.mouseMode)
+        {
+            const auto previousCommandAt = lastPrecompensatedAt;
+            const double intervalSec = previousCommandAt == Clock::time_point{}
+                ? 0.001
+                : std::max(0.0, std::chrono::duration<double>(
+                    command.dispatchEnqueuedAt - previousCommandAt).count());
+            if (previousCommandAt != Clock::time_point{} && intervalSec > 0.140)
+            {
+                emaShadowX = 0.0;
+                emaShadowY = 0.0;
+            }
+            const auto corrected = precompensateGamepadStick(command.dx, command.dy, s, intervalSec);
+            commandDx = corrected.first;
+            commandDy = corrected.second;
+            lastPrecompensatedAt = command.dispatchEnqueuedAt;
+        }
+        else
+        {
+            resetPrecompensation();
+        }
+        const auto dx = static_cast<std::uint16_t>(static_cast<std::int16_t>(bound(commandDx, -32767, 32767)));
+        const auto dy = static_cast<std::uint16_t>(static_cast<std::int16_t>(bound(commandDy, -32767, 32767)));
         frame[2] = static_cast<std::uint8_t>(dx); frame[3] = static_cast<std::uint8_t>(dx >> 8);
         frame[4] = static_cast<std::uint8_t>(dy); frame[5] = static_cast<std::uint8_t>(dy >> 8);
         if (!command.release)
@@ -255,6 +296,59 @@ struct Esp32HidInput::Impl
         frame[14] = sequence++;
         frame[15] = checksum(frame.data(), 15);
         return frame;
+    }
+
+    void resetPrecompensation()
+    {
+        emaShadowX = 0.0;
+        emaShadowY = 0.0;
+        lastPrecompensatedAt = {};
+    }
+
+    std::pair<int, int> precompensateGamepadStick(int desiredDeltaX, int desiredDeltaY,
+        const Esp32Settings& s, double controlIntervalSec)
+    {
+        const double maxStep = static_cast<double>(bound(s.maxStepClamp, 10, 127));
+        const double alpha = std::max(0.05, std::min(1.0, 1.0 - s.emaSmoothing / 100.0));
+        const double ticks = std::max(1.0, std::round(std::max(0.0, controlIntervalSec) * 1000.0));
+        const double decay = std::pow(1.0 - alpha, ticks);
+        const double boost = static_cast<double>(bound(s.minOutputBoost, 0, 32));
+        const double gain = std::max(0.10, s.stickGain / 100.0);
+        const int curve = bound(s.responseCurve, 0, 2);
+
+        const auto compensateAxis = [&](int desired, double& shadow) {
+            // Each serial correction is consumed as a one-tick impulse by the firmware.
+            const double unclampedInput = (desired - decay * shadow) / alpha;
+            const double input = std::max(-maxStep, std::min(maxStep, unclampedInput));
+            shadow = std::max(-maxStep, std::min(maxStep, static_cast<double>(desired)));
+
+            double magnitude = std::fabs(input);
+            if (magnitude == 0.0)
+                return 0;
+            if (boost > 0.0)
+            {
+                if (magnitude < 0.5 * boost)
+                    return 0;
+                if (magnitude < boost)
+                    magnitude = boost;
+            }
+
+            const double w = std::max(0.0, std::min(1.0, magnitude / 127.0));
+            double inverseMagnitude = w;
+            if (curve == 1)
+                inverseMagnitude = w * w;
+            else if (curve == 2)
+            {
+                const double regularized = std::max(0.015, std::min(0.985, w));
+                inverseMagnitude = 0.5 - std::sin(std::asin(1.0 - 2.0 * regularized) / 3.0);
+            }
+            const double signedDelta = std::copysign(127.0 * inverseMagnitude / gain, input);
+            const long rounded = std::lround(signedDelta);
+            return static_cast<int>(std::max(-32767L, std::min(32767L, rounded)));
+        };
+
+        return {compensateAxis(desiredDeltaX, emaShadowX),
+            compensateAxis(desiredDeltaY, emaShadowY)};
     }
 
     bool parse(const std::uint8_t* data, std::size_t size)
@@ -342,6 +436,7 @@ struct Esp32HidInput::Impl
     void disconnect()
     {
         transport->close();
+        resetPrecompensation();
         std::lock_guard<std::mutex> lock(mutex);
         state.connected = false;
         state.status = 0;
@@ -428,6 +523,7 @@ struct Esp32HidInput::Impl
                     else if (!stopping && Clock::now() >= nextHeartbeat)
                     {
                         command = {0, 0, down, false, Clock::now()};
+                        command.heartbeat = true;
                         send = true;
                     }
                     shouldStop = stopping && !send;
@@ -543,6 +639,8 @@ struct Esp32HidInput::Impl
     Clock::time_point lastTelemetry{};
     std::uint8_t sequence = 0;
     bool down = false, stopping = false, reconnectRequested = false, hasConnectedBefore = false;
+    double emaShadowX = 0.0, emaShadowY = 0.0;
+    Clock::time_point lastPrecompensatedAt{};
     WriteCompletionCallback writeCompletionCallback;
     std::thread worker;
 };
@@ -585,7 +683,7 @@ bool Esp32HidInput::move(int dx, int dy, double captureToControlMs,
         return false;
     }
     impl_->commands.push_back({dx, dy, impl_->down, false, dispatchEnqueuedAt,
-        std::max(0.0, captureToControlMs)});
+        std::max(0.0, captureToControlMs), false, true});
     impl_->wake.notify_one();
     return true;
 }

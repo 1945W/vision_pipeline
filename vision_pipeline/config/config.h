@@ -54,6 +54,13 @@ public:
     float minSpeedMultiplier;
     float maxSpeedMultiplier;
 
+    bool smart_control_mode = false;
+    float smart_actuator_delay_ms = 22.0f;
+    float smart_velocity_feedforward = 0.85f;
+    float smart_error_damping = 0.15f;
+    float smart_kalman_nis_gain = 0.35f;
+    bool smart_esp32_inverse_curve = true;
+
     float predictionInterval;
     int prediction_futurePositions;
     bool draw_futurePositions;

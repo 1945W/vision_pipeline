@@ -383,6 +383,25 @@ void MouseThread::recordMotionCompensationStep(int dx, int dy, double pixelScale
     std::lock_guard<std::mutex> lock(motionCompensationMutex);
     pruneMotionCompensationTrailLocked(now);
     motionCompensationTrail.push_back({ delta.first, delta.second, now });
+    if (!dispatchedMotionTrail.empty())
+    {
+        const double dt = std::clamp(std::chrono::duration<double>(now-dispatchedMotionTrail.back().t).count(), 0.001, 0.1);
+        dispatchedVelocityX = delta.first/dt;
+        dispatchedVelocityY = delta.second/dt;
+    }
+    else
+    {
+        dispatchedVelocityX = dispatchedVelocityY = 0.0;
+    }
+    dispatchedX += delta.first;
+    dispatchedY += delta.second;
+    dispatchedMotionTrail.push_back({dispatchedX, dispatchedY, now});
+    while (dispatchedMotionTrail.size() > 256)
+    {
+        dispatchedBaseX = dispatchedMotionTrail.front().x;
+        dispatchedBaseY = dispatchedMotionTrail.front().y;
+        dispatchedMotionTrail.pop_front();
+    }
 
     constexpr size_t maxSamples = 512;
     while (motionCompensationTrail.size() > maxSamples)
@@ -417,19 +436,42 @@ std::pair<double, double> MouseThread::getMotionCompensationSince(
     return { x, y };
 }
 
-std::pair<double, double> MouseThread::graphPredict(int nodeKey, double pointX, double pointY,
-    std::chrono::steady_clock::time_point observationTime, const NodeGraph::Node& node,
-    double lookahead, bool reset)
+NodeGraph::Point MouseThread::dispatchedPositionAt(std::chrono::steady_clock::time_point time) const
 {
-    const auto invalid = std::make_pair(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN());
-    if (!std::isfinite(pointX) || !std::isfinite(pointY) || !std::isfinite(lookahead)) return invalid;
+    std::lock_guard<std::mutex> lock(motionCompensationMutex);
+    if (dispatchedMotionTrail.empty()) return {};
+    if (time < dispatchedMotionTrail.front().t) return {dispatchedBaseX,dispatchedBaseY};
+    auto upper = std::upper_bound(dispatchedMotionTrail.begin(),dispatchedMotionTrail.end(),time,
+        [](const auto& t,const MotionCompensationSample& sample){return t<sample.t;});
+    if (upper==dispatchedMotionTrail.end()) return {dispatchedX,dispatchedY};
+    const auto& before=*(upper-1);
+    const double span=std::chrono::duration<double>(upper->t-before.t).count();
+    const double fraction=span>0?std::chrono::duration<double>(time-before.t).count()/span:0;
+    return {before.x+(upper->x-before.x)*fraction,before.y+(upper->y-before.y)*fraction};
+}
+
+NodeGraph::Point MouseThread::dispatchedVelocity() const
+{
+    std::lock_guard<std::mutex> lock(motionCompensationMutex);
+    if (dispatchedMotionTrail.empty() ||
+        std::chrono::steady_clock::now()-dispatchedMotionTrail.back().t>std::chrono::milliseconds(100))
+        return {};
+    return {dispatchedVelocityX,dispatchedVelocityY};
+}
+
+NodeGraph::Point MouseThread::graphPredict(int nodeKey, NodeGraph::Point point,
+    std::chrono::steady_clock::time_point observationTime, const NodeGraph::Node& node,
+    double lookahead, bool reset, const SmartSettings& smart)
+{
+    const NodeGraph::Point invalid{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(lookahead)) return invalid;
     if(observationTime.time_since_epoch().count()==0)observationTime=std::chrono::steady_clock::now();
-    const auto motion=graphEstimateMotion(nodeKey,{pointX,pointY},observationTime,node,reset);
+    const auto motion=graphEstimateMotion(nodeKey,point,observationTime,node,reset,smart);
     const double predictionLead=NodeGraph::parameter(node,"prediction_lead");
     if(predictionLead>0.0)
     {
         lookahead=std::clamp(predictionLead,0.0,100.0)*0.0015;
-        const double distance=std::hypot(pointX-screen_width*0.5,pointY-screen_height*0.5);
+        const double distance=std::hypot(point.x-screen_width*0.5,point.y-screen_height*0.5);
         const double deadzone=std::clamp(NodeGraph::parameter(node,"target_deadzone"),0.0,20.0);
         const double fade=std::max(4.0,deadzone*0.5);
         const double amount=std::clamp((distance-deadzone)/fade,0.0,1.0);
@@ -441,11 +483,10 @@ std::pair<double, double> MouseThread::graphPredict(int nodeKey, double pointX, 
     lookahead+=NodeGraph::parameter(node,"kalman_additional_prediction_ms")*0.001;
     lookahead=std::clamp(lookahead,0.0,1.5);
     const auto state=graphPredictionStates.find(nodeKey);if(state!=graphPredictionStates.end())state->second.lookaheadSec=lookahead;
-    const auto result=NodeGraph::projectPoint(motion.position,motion.velocity,lookahead,motion.damping,motion.ready);
-    return {result.x,result.y};
+    return NodeGraph::projectPoint(motion.position,motion.velocity,lookahead,motion.damping,motion.ready);
 }
 NodeGraph::MotionData MouseThread::graphEstimateMotion(int nodeKey,NodeGraph::Point point,
-    std::chrono::steady_clock::time_point observationTime,const NodeGraph::Node& node,bool reset)
+    std::chrono::steady_clock::time_point observationTime,const NodeGraph::Node& node,bool reset,const SmartSettings& smart)
 {
     NodeGraph::MotionData invalid;invalid.damping=std::numeric_limits<double>::quiet_NaN();
     if(!std::isfinite(point.x)||!std::isfinite(point.y))return invalid;
@@ -469,12 +510,33 @@ NodeGraph::MotionData MouseThread::graphEstimateMotion(int nodeKey,NodeGraph::Po
     settings.velocity_damping = NodeGraph::parameter(node,"kalman_velocity_damping");
     settings.max_velocity = NodeGraph::parameter(node,"kalman_max_velocity");
     settings.warmup_frames = static_cast<int>(NodeGraph::parameter(node,"kalman_warmup_frames"));
+    settings.adaptive_nis_enabled = smart.enabled;
+    settings.adaptive_nis_gain = smart.kalmanNisGain;
+    settings.adaptive_nis_ema_alpha = 0.25;
+    settings.tracker_smoothing_hint = point.smoothingHint;
     state.kalman.setSettings(settings);
     if (reset || gap<0 || gap>timeout) state.kalman.reset();
     const double dt = gap>0 ? std::clamp(gap,1.0/500.0,0.25) : currentFrameIntervalSec();
+    NodeGraph::Point cameraNow;
+    if (smart.enabled)
+    {
+        const auto delay=std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double,std::milli>(std::clamp(smart.actuatorDelayMs,0.0,150.0)));
+        const auto cameraObservation=dispatchedPositionAt(observationTime-delay);
+        cameraNow=dispatchedPositionAt(now-delay);
+        point.x+=point.cameraX+cameraObservation.x;
+        point.y+=point.cameraY+cameraObservation.y;
+    }
     const auto telemetry=state.kalman.update(point.x,point.y,dt,0);
-    state.time=observationTime;state.lookaheadSec=0;
-    return {{telemetry.estimate_x,telemetry.estimate_y},{telemetry.velocity_x,telemetry.velocity_y},
+    state.time=observationTime;state.lookaheadSec=0;state.camera=cameraNow;
+    NodeGraph::Point position{telemetry.estimate_x-cameraNow.x,telemetry.estimate_y-cameraNow.y};
+    if(smart.enabled)
+    {
+        position.cameraCompensated=true;
+        position.targetVelocityX=telemetry.velocity_x;position.targetVelocityY=telemetry.velocity_y;
+        position.targetVelocityValid=telemetry.prediction_ready;
+    }
+    return {position,{telemetry.velocity_x,telemetry.velocity_y},
         state.kalman.settings().velocity_damping,telemetry.prediction_ready,telemetry.warmup_remaining==0};
 }
 
@@ -485,7 +547,11 @@ std::vector<std::pair<double,double>> MouseThread::graphFuturePositions(int node
     if(found==graphPredictionStates.end()||!found->second.kalman.initialized())return positions;
     frames=std::clamp(frames,0,300);positions.reserve(frames);
     const double dt=currentFrameIntervalSec();
-    for(int i=1;i<=frames;++i) positions.push_back(found->second.kalman.predict(found->second.lookaheadSec+i*dt));
+    for(int i=1;i<=frames;++i)
+    {
+        auto p=found->second.kalman.predict(found->second.lookaheadSec+i*dt);
+        p.first-=found->second.camera.x;p.second-=found->second.camera.y;positions.push_back(p);
+    }
     return positions;
 }
 
