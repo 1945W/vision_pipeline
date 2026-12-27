@@ -9,6 +9,7 @@ XBOXUSB victrixController(&victrixHost);
 #include <USB.h>
 #include <USBHIDGamepad.h>
 #include <USBHIDMouse.h>
+#include <algorithm>
 #include <string.h>
 
 namespace {
@@ -351,7 +352,7 @@ void runDspTick() {
   const bool trigger = !failsafe && triggerIsOn(nowMs);
   publishHid(failsafe, trigger);
   const uint16_t loopUs = static_cast<uint16_t>(
-      min(static_cast<uint32_t>(micros() - startedUs), 65535UL));
+      std::min(static_cast<uint32_t>(micros() - startedUs), uint32_t{65535}));
   sendTelemetry(failsafe, loopUs);
 }
 

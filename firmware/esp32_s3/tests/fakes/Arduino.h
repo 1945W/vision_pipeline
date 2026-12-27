@@ -37,6 +37,3 @@ T constrain(T value, L low, H high) {
   return value;
 }
 
-#ifndef min
-#define min(a, b) ((a) < (b) ? (a) : (b))
-#endif
