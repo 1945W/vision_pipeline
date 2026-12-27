@@ -647,6 +647,8 @@ void draw_ally_page(AllyPage page)
     ImGui::Text(tr("Capture to control: %.2f ms", "Захват до управления: %.2f мс"), g_captureToControlMs.load());
     ImGui::Text(tr("Device write: %.2f ms (EMA %.2f ms)", "Запись устройства: %.2f мс (EMA %.2f мс)"),
         g_deviceWriteMs.load(),g_deviceWriteEmaMs.load());
+    ImGui::Text(tr("Dispatch to completion: %.2f ms", "Отправка до завершения: %.2f мс"),
+        g_deviceDispatchMs.load());
     if(g_latencyIsStale.load())
         ImGui::TextDisabled("%s",tr("Total E2E: -- (stale)","Полная задержка: -- (устарело)"));
     else

@@ -24,7 +24,6 @@
 #include "cv_vision_pipeline.h"
 #include "nodes/vision_runtime.h"
 
-std::atomic<std::uint64_t> dmlPendingFramesReplaced{0};
 #include "postProcess.h"
 #include "capture.h"
 #include "runtime/input_state.h"

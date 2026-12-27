@@ -2,6 +2,7 @@
 #define _WINSOCKAPI_
 #include <windows.h>
 #include <iostream>
+#include <chrono>
 #include <vector>
 #include <algorithm>
 
@@ -96,9 +97,17 @@ void Arduino::write(const std::string& data)
     {
         try
         {
-            serial_.write(data);
-            std::lock_guard<std::mutex> statusLock(status_mutex_);
-            last_error_.clear();
+            if (!serial_.write(data))
+            {
+                ++write_failure_count_;
+                is_open_ = false;
+                recordError("Serial write failed");
+            }
+            else
+            {
+                std::lock_guard<std::mutex> statusLock(status_mutex_);
+                last_error_.clear();
+            }
         }
         catch (const std::exception& error)
         {
@@ -147,6 +156,7 @@ void Arduino::reconnectThreadFunc()
         if (connected)
         {
             is_open_ = true;
+            recordError({});
             if (has_connected_)
                 ++reconnect_count_;
             has_connected_ = true;

@@ -24,6 +24,7 @@ extern std::atomic<double> g_endToEndLatencyMs;
 extern std::atomic<double> g_captureToControlMs;
 extern std::atomic<double> g_deviceWriteMs;
 extern std::atomic<double> g_deviceWriteEmaMs;
+extern std::atomic<double> g_deviceDispatchMs;
 extern std::atomic<std::int64_t> g_latencySampleTimestampMs;
 extern std::atomic<bool> g_latencyIsStale;
 extern std::atomic<std::uint64_t> g_mouseQueueDropped;

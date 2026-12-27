@@ -14,6 +14,7 @@ std::atomic<double> g_endToEndLatencyMs{0.0};
 std::atomic<double> g_captureToControlMs{0.0};
 std::atomic<double> g_deviceWriteMs{0.0};
 std::atomic<double> g_deviceWriteEmaMs{0.0};
+std::atomic<double> g_deviceDispatchMs{0.0};
 std::atomic<std::int64_t> g_latencySampleTimestampMs{0};
 std::atomic<bool> g_latencyIsStale{true};
 std::atomic<std::uint64_t> g_mouseQueueDropped{0};

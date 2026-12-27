@@ -51,6 +51,7 @@ std::atomic<int> screenHeight(0);
 std::atomic<int> captureFrameCount(0);
 std::atomic<int> captureFps(0);
 std::atomic<std::uint64_t> previewFramesReplaced(0);
+std::atomic<std::uint64_t> dmlPendingFramesReplaced(0);
 std::atomic<std::uint64_t> captureRetryCount(0);
 std::atomic<int> currentBackoffMs(0);
 std::mutex captureDiagnosticsMutex;
@@ -411,6 +412,16 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
             std::lock_guard<std::mutex> lock(captureDiagnosticsMutex);
             lastCaptureError = error;
         };
+        auto publishDdaError = [&](const IScreenCapture* active, const char* stage)
+        {
+            const auto* dda = dynamic_cast<const DuplicationAPIScreenCapture*>(active);
+            if (!dda || SUCCEEDED(dda->lastError()))
+                return;
+            std::ostringstream error;
+            error << stage << " failed (HRESULT 0x" << std::hex
+                << static_cast<unsigned long>(dda->lastError()) << ")";
+            publishCaptureError(error.str());
+        };
         auto resetCaptureBackoff = [&]()
         {
             captureRetryCount.store(0);
@@ -673,6 +684,7 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                 {
                     setCaptureUnavailable();
                     capturer.reset();activeCapturerMethod.clear();winrtApartment.Ensure(false);
+                    publishActiveBackend({});
                     lastCapturerCreateAttempt=std::chrono::steady_clock::now()-std::chrono::seconds(1);
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));
                     continue;
@@ -850,6 +862,7 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                     const auto captureStarted = std::chrono::steady_clock::now();
                     const bool captured = duplicationCapture->GetNextFrameGpu(
                         capturedGpu, &gpuStatus, &accumulatedFrames, &ddaFrameInfo);
+                    publishDdaError(duplicationCapture, "DDA GPU capture");
                     g_captureStageMs.store(std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - captureStarted).count());
                     if (captured)
@@ -927,6 +940,7 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
 #endif
                 const auto captureStarted = std::chrono::steady_clock::now();
                 sourceCpu = capturer->GetNextFrameCpu();
+                publishDdaError(capturer.get(), "DDA capture");
                 g_captureStageMs.store(std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - captureStarted).count());
                 frameTimestamp = std::chrono::steady_clock::now();
@@ -974,6 +988,12 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
 
             if (frameSubmittedToDetector || !sourceCpu.empty())
             {
+                if (!captureHasSucceeded || captureRetryCount.load() != 0)
+                {
+                    resetCaptureBackoff();
+                    captureHasSucceeded = true;
+                    publishCaptureError({});
+                }
                 lastSuccessfulFrameTime = std::chrono::steady_clock::now();
                 publishCaptureSourceSize(capturer.get());
                 setCaptureAvailable();
@@ -981,12 +1001,6 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
 
             if (!sourceCpu.empty())
             {
-                if (!captureHasSucceeded || captureRetryCount.load() != 0)
-                {
-                    resetCaptureBackoff();
-                    captureHasSucceeded = true;
-                    publishCaptureError({});
-                }
                 std::lock_guard<std::mutex> lock(frameMutex);
                 latestFrame = sourceCpu;
                 if (frameQueue.size() >= 1)
@@ -1019,9 +1033,15 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                 capturer.reset();
                 publishCaptureSourceSize(nullptr);
                 activeCapturerMethod.clear();
+                publishActiveBackend({});
+                publishCaptureError(e.what());
+                captureHasSucceeded = false;
+                ++captureRetryCount;
+                currentBackoffMs.store(captureBackoff.recordFailure());
+                lastCapturerCreateAttempt = std::chrono::steady_clock::now();
                 winrtApartment.Ensure(false);
                 setCaptureUnavailable();
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             catch (...)
             {
@@ -1029,9 +1049,15 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                 capturer.reset();
                 publishCaptureSourceSize(nullptr);
                 activeCapturerMethod.clear();
+                publishActiveBackend({});
+                publishCaptureError("Unknown capture loop error");
+                captureHasSucceeded = false;
+                ++captureRetryCount;
+                currentBackoffMs.store(captureBackoff.recordFailure());
+                lastCapturerCreateAttempt = std::chrono::steady_clock::now();
                 winrtApartment.Ensure(false);
                 setCaptureUnavailable();
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         }
     }

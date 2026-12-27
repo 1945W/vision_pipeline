@@ -42,6 +42,22 @@ bool hasGraphStateCapacity(const States& states, int nodeKey)
             ++count;
     return count < NodeGraph::MaxNodes;
 }
+
+void publishDeviceWriteCompletion(double captureToControlMs, double dispatchMs, double writeMs)
+{
+    if (writeMs > 0.0)
+    {
+        g_deviceWriteMs.store(writeMs);
+        const double previous = g_deviceWriteEmaMs.load();
+        g_deviceWriteEmaMs.store(previous > 0.0 ? previous * 0.8 + writeMs * 0.2 : writeMs);
+    }
+    if (dispatchMs < 0.0)
+        return;
+    g_deviceDispatchMs.store(dispatchMs);
+    g_endToEndLatencyMs.store(std::max(0.0, captureToControlMs) + dispatchMs);
+    g_latencySampleTimestampMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 }
 
 MouseThread::MouseThread(int resolution,IMouseInput* mouseInputDevice)
@@ -51,6 +67,10 @@ MouseThread::MouseThread(int resolution,IMouseInput* mouseInputDevice)
     wind_mouse_enabled=true;wind_G=9;wind_W=3;wind_M=10;wind_D=12;
     resetWindState();clearWindDebugTrail();
     detectionGeneration=detectionBuffer.currentGeneration();
+    if (mouseInput)
+    {
+        mouseInput->setWriteCompletionCallback(publishDeviceWriteCompletion);
+    }
     moveWorker=std::thread(&MouseThread::moveWorkerLoop,this);
 }
 void MouseThread::setCaptureResolution(int resolution)
@@ -101,7 +121,8 @@ void MouseThread::queueMove(int dx, int dy, double pixelScaleX, double pixelScal
         moveQueue.pop();
         ++g_mouseQueueDropped;
     }
-    moveQueue.push({ dx, dy, detectionGeneration, queueGeneration, pixelScaleX, pixelScaleY });
+    moveQueue.push({ dx, dy, detectionGeneration, queueGeneration, pixelScaleX, pixelScaleY,
+        captureToControlMs.load(), std::chrono::steady_clock::now() });
     g_mouseQueueDepth.store(moveQueue.size());
     queueCv.notify_one();
 }
@@ -128,7 +149,8 @@ void MouseThread::moveWorkerLoop()
                 if (workerStop || m.queueGeneration != queueGeneration)
                     continue;
             }
-            sendMovementToDriver(m.dx, m.dy, m.detectionGeneration, m.pixelScaleX, m.pixelScaleY);
+            sendMovementToDriver(m.dx, m.dy, m.detectionGeneration, m.pixelScaleX, m.pixelScaleY,
+                m.captureToControlMs, m.enqueuedAt);
         }
     }
     catch (const std::exception& e)
@@ -476,7 +498,8 @@ void MouseThread::retainGraphStates(const std::vector<int>& predictionKeys,const
 }
 
 void MouseThread::sendMovementToDriver(int dx, int dy, std::uint64_t generation,
-    double pixelScaleX, double pixelScaleY)
+    double pixelScaleX, double pixelScaleY, double sampleCaptureToControlMs,
+    std::chrono::steady_clock::time_point enqueuedAt)
 {
     if (dx == 0 && dy == 0)
     {
@@ -484,28 +507,31 @@ void MouseThread::sendMovementToDriver(int dx, int dy, std::uint64_t generation,
     }
 
     bool sent = false;
+    bool writeAttempted = false;
+    bool asynchronousWrites = false;
     double writeDurationMs = 0.0;
+    if (sampleCaptureToControlMs < 0.0)
+        sampleCaptureToControlMs = captureToControlMs.load();
+    if (enqueuedAt.time_since_epoch().count() == 0)
+        enqueuedAt = std::chrono::steady_clock::now();
     detectionBuffer.withCurrentGeneration(generation, [&] {
         std::lock_guard<std::mutex> lock(inputDevicesMutex);
 
         if (workerStop || editorInputCaptured.load() || !mouseInput)
             return;
 
+        asynchronousWrites = mouseInput->hasAsynchronousWrites();
         const auto writeStarted = std::chrono::steady_clock::now();
-        sent = mouseInput->move(dx, dy);
+        writeAttempted = true;
+        sent = mouseInput->move(dx, dy, sampleCaptureToControlMs, enqueuedAt);
         writeDurationMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - writeStarted).count();
     });
 
-    if (writeDurationMs > 0.0)
-    {
-        g_deviceWriteMs.store(writeDurationMs);
-        const double previous = g_deviceWriteEmaMs.load();
-        g_deviceWriteEmaMs.store(previous > 0.0 ? previous * 0.8 + writeDurationMs * 0.2 : writeDurationMs);
-        g_endToEndLatencyMs.store(g_captureToControlMs.load() + writeDurationMs);
-        g_latencySampleTimestampMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count());
-    }
+    if (!asynchronousWrites && writeAttempted)
+        publishDeviceWriteCompletion(sampleCaptureToControlMs,
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - enqueuedAt).count(), writeDurationMs);
 
     if (sent)
     {
@@ -766,6 +792,8 @@ void MouseThread::setMouseInput(IMouseInput* newMouseInput)
 {
     clearQueuedMoves();
     std::lock_guard<std::mutex> lock(inputDevicesMutex);
+    if (mouseInput && mouseInput != newMouseInput)
+        mouseInput->setWriteCompletionCallback({});
     if (mouseInput != newMouseInput && mouse_pressed)
     {
         try
@@ -780,4 +808,6 @@ void MouseThread::setMouseInput(IMouseInput* newMouseInput)
         mouse_pressed = false;
     }
     mouseInput = newMouseInput;
+    if (mouseInput)
+        mouseInput->setWriteCompletionCallback(publishDeviceWriteCompletion);
 }

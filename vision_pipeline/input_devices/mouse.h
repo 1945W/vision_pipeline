@@ -17,6 +17,7 @@
 
 #include <mutex>
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <vector>
 #include <utility>
@@ -46,7 +47,9 @@ private:
     IMouseInput* mouseInput;
 
     void sendMovementToDriver(int dx, int dy, std::uint64_t detectionGeneration,
-        double pixelScaleX = 0.0, double pixelScaleY = 0.0);
+        double pixelScaleX = 0.0, double pixelScaleY = 0.0,
+        double captureToControlMs = -1.0,
+        std::chrono::steady_clock::time_point enqueuedAt = {});
 
     struct Move
     {
@@ -56,6 +59,8 @@ private:
         std::uint64_t queueGeneration;
         double pixelScaleX = 0.0;
         double pixelScaleY = 0.0;
+        double captureToControlMs = 0.0;
+        std::chrono::steady_clock::time_point enqueuedAt{};
     };
 
     std::queue<Move>              moveQueue;
@@ -67,6 +72,7 @@ private:
     std::mutex                    dispatchMutex;
     std::uint64_t                 queueGeneration = 0; // protected by queueMtx
     std::uint64_t                 detectionGeneration = 0; // mouse loop only
+    std::atomic<double>           captureToControlMs{ 0.0 };
 
     std::vector<std::pair<double, double>> futurePositions;
     std::mutex                    futurePositionsMutex;
@@ -154,6 +160,7 @@ public:
     // Capture geometry is supplied by the control loop. Tuning belongs to nodes.
     void setCaptureResolution(int resolution);
     void setDetectionGeneration(std::uint64_t generation) { detectionGeneration = generation; }
+    void setCaptureToControlMs(double latencyMs) { captureToControlMs.store(std::max(0.0, latencyMs)); }
     void requestStop();
     void stop();
 

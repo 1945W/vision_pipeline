@@ -64,10 +64,15 @@ public:
     Esp32HidInput(const Esp32Settings& settings, std::unique_ptr<Esp32SerialTransport> transport);
     ~Esp32HidInput() override;
 
-    const char* name() const override { return "ESP32"; }
+    const char* name() const override { return "ESP32-S3"; }
     bool isOpen() const override;
     MouseDeviceStatus status() const override;
+    bool hasAsynchronousWrites() const override { return true; }
+    void setWriteCompletionCallback(WriteCompletionCallback callback) override;
     bool move(int dx, int dy) override;
+    bool move(int dx, int dy, double captureToControlMs) override;
+    bool move(int dx, int dy, double captureToControlMs,
+        std::chrono::steady_clock::time_point dispatchEnqueuedAt) override;
     bool leftDown() override;
     bool leftUp() override;
     bool hasPhysicalButtonState() const override { return false; }

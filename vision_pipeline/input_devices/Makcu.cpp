@@ -192,6 +192,7 @@ bool MakcuConnection::connectStandard(const std::string& port)
     if (has_connected_)
         ++reconnect_count_;
     has_connected_ = true;
+    last_error_.clear();
     std::cout << "[Makcu] Connected via makcu::Device: " << serial_port_
               << " (requested baudrate " << configured_baud_rate_ << ")" << std::endl;
     return true;
@@ -211,10 +212,12 @@ void MakcuConnection::reconnectLoop()
             if (device_ && device_->isConnected())
             {
                 is_open_ = true;
+                last_error_.clear();
                 continue;
             }
 
             is_open_ = false;
+            last_error_ = "MAKCU disconnected; reconnecting";
             if (device_)
                 device_->disconnect();
             for (int port = 1; port <= 16; ++port)
@@ -222,6 +225,8 @@ void MakcuConnection::reconnectLoop()
                 if (connectStandard("COM" + std::to_string(port)))
                     break;
             }
+            if (!is_open_)
+                last_error_ = "MAKCU reconnect failed";
             continue;
         }
 
@@ -234,6 +239,7 @@ void MakcuConnection::reconnectLoop()
                     continue;
             }
             is_open_ = false;
+            last_error_ = "MAKCU Medius disconnected; reconnecting";
             medius_device_free(mediusDev);
             mediusDev = nullptr;
         }
@@ -252,6 +258,8 @@ void MakcuConnection::reconnectLoop()
                 last_error_.clear();
             }
         }
+        if (!is_open_)
+            last_error_ = "MAKCU Medius reconnect failed";
     }
 }
 

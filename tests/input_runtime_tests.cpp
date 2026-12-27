@@ -41,6 +41,7 @@ std::atomic<double> g_endToEndLatencyMs{ 0.0 };
 std::atomic<double> g_captureToControlMs{ 0.0 };
 std::atomic<double> g_deviceWriteMs{ 0.0 };
 std::atomic<double> g_deviceWriteEmaMs{ 0.0 };
+std::atomic<double> g_deviceDispatchMs{ 0.0 };
 std::atomic<std::int64_t> g_latencySampleTimestampMs{ 0 };
 std::atomic<bool> g_latencyIsStale{ true };
 std::atomic<std::uint64_t> g_mouseQueueDropped{ 0 };
@@ -179,6 +180,7 @@ void resetFixture()
     g_captureToControlMs = 0.0;
     g_deviceWriteMs = 0.0;
     g_deviceWriteEmaMs = 0.0;
+    g_deviceDispatchMs = 0.0;
     g_endToEndLatencyMs = 0.0;
     g_latencySampleTimestampMs = 0;
     g_latencyIsStale = true;
@@ -310,14 +312,13 @@ void latencyTelemetryMarksStaleWhenDetectionsPause()
     while (g_latencyIsStale.load() && Clock::now() < freshDeadline)
         std::this_thread::sleep_for(2ms);
     require(!g_latencyIsStale.load(), "A processed detection did not publish fresh latency");
-    g_captureToControlMs.store(6.0);
     mouse->dispatchGraphMovement(NodeGraph::Movement{ { { 1, 0 } } });
     waitFor(state, [&] { return state->moves > 0; }, "Delayed movement was not dispatched");
     const auto writeDeadline = Clock::now() + 2s;
     while (g_deviceWriteMs.load() < 10.0 && Clock::now() < writeDeadline)
         std::this_thread::sleep_for(2ms);
     require(g_deviceWriteMs.load() >= 10.0 &&
-        g_endToEndLatencyMs.load() >= g_captureToControlMs.load() + g_deviceWriteMs.load() - 0.1,
+        g_endToEndLatencyMs.load() >= g_captureToControlMs.load() + g_deviceDispatchMs.load() - 0.1,
         "E2E latency did not include measured device dispatch duration");
     const auto staleDeadline = Clock::now() + 2s;
     while (!g_latencyIsStale.load() && Clock::now() < staleDeadline)

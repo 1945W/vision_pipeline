@@ -149,7 +149,7 @@ public:
         if (!isOpen())
             return false;
         device_->move(dx, dy);
-        return isOpen();
+        return true;
     }
     bool leftDown() override
     {
@@ -191,12 +191,24 @@ public:
 
     const char* name() const override { return "TEENSY41"; }
     bool isOpen() const override { return device_ && device_->isOpen(); }
+    MouseDeviceStatus status() const override
+    {
+        MouseDeviceStatus result;
+        result.connected = isOpen();
+        if (device_)
+        {
+            result.reconnectCount = device_->reconnectCount();
+            result.writeFailures = device_->writeFailureCount();
+            result.lastError = device_->lastError();
+        }
+        return result;
+    }
     bool move(int dx, int dy) override
     {
         if (!isOpen())
             return false;
         device_->move(dx, dy);
-        return true;
+        return isOpen();
     }
     bool leftDown() override
     {

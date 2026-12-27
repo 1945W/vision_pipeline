@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -140,14 +141,17 @@ void testProtocol()
     settings.minOutputBoost = 33;
     settings.maxStepClamp = 5;
     settings.burstMs = 251;
+    std::atomic<double> completedDispatchMs{0.0};
     Esp32HidInput input(settings, std::make_unique<FakeSerial>(fake));
     eventually([&] { return input.isOpen(); }, "connection timed out");
+    input.setWriteCompletionCallback([&](double, double elapsedMs, double) { completedDispatchMs = elapsedMs; });
     {
         std::lock_guard<std::mutex> lock(fake->mutex);
         fake->autoAck = false;
     }
     require(!input.hasPhysicalButtonState(), "must preserve system mouse keys");
     require(input.move(100000, -100000), "move rejected");
+    eventually([&] { return completedDispatchMs.load() > 0.0; }, "dispatch completion was not reported");
     Frame movement{};
     eventually([&] { movement = findFrame(fake, 0xff, 0x7f); return movement[0] == 0xaa; }, "move not transmitted");
     require(movement[4] == 1 && movement[5] == 0x80, "negative delta clamp or endianness");

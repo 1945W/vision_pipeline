@@ -135,6 +135,12 @@ void mouseThreadFunction(MouseThread& mouseThread)
 
     while (!shouldExit)
     {
+        const auto loopStartedAt = std::chrono::steady_clock::now();
+        if (lastDetectionArrival != std::chrono::steady_clock::time_point::min() &&
+            loopStartedAt - lastDetectionArrival >
+                std::chrono::milliseconds(trackerStaleTimeoutMs(captureFps.load())))
+            g_latencyIsStale.store(true);
+
         bool hasNewDetection = false;
         int detectionResolution = 0;
         bool pausedNow = false;
@@ -505,6 +511,21 @@ void mouseThreadFunction(MouseThread& mouseThread)
 
         const auto trackingStarted = std::chrono::steady_clock::now();
         const auto actions = NodeGraph::service().evaluate(context);
+        const auto controlStepCompletedAt = std::chrono::steady_clock::now();
+        const bool hasFreshControlSample =
+            hasNewDetection && detectionTimestamp.time_since_epoch().count() != 0;
+        if (hasFreshControlSample)
+        {
+            const double elapsed = std::chrono::duration<double>(
+                controlStepCompletedAt - detectionTimestamp).count();
+            const double captureToControlMs = std::max(0.0, elapsed * 1000.0);
+            g_captureToControlMs.store(captureToControlMs);
+            g_endToEndLatencyMs.store(captureToControlMs + g_deviceDispatchMs.load());
+            g_latencySampleTimestampMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                controlStepCompletedAt.time_since_epoch()).count());
+            g_latencyIsStale.store(false);
+            mouseThread.setCaptureToControlMs(captureToControlMs);
+        }
         bool predictionReady = false;
         double effectiveLookaheadMs = 0.0;
         for (const auto& prediction : predictionCache)
@@ -557,25 +578,6 @@ void mouseThreadFunction(MouseThread& mouseThread)
             for(const auto& movement:actions.movements)mouseThread.dispatchGraphMovement(movement);
         else if (!actions.valid || !actions.tracking)
             mouseThread.clearQueuedMoves();
-        const auto controlStepCompletedAt = std::chrono::steady_clock::now();
-        const bool hasFreshControlSample =
-            hasNewDetection && detectionTimestamp.time_since_epoch().count() != 0;
-        if (hasFreshControlSample)
-        {
-            const double elapsed = std::chrono::duration<double>(
-                controlStepCompletedAt - detectionTimestamp).count();
-            const double captureToControlMs = std::max(0.0, elapsed * 1000.0);
-            g_captureToControlMs.store(captureToControlMs);
-            g_endToEndLatencyMs.store(captureToControlMs + g_deviceWriteMs.load());
-            g_latencySampleTimestampMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(
-                controlStepCompletedAt.time_since_epoch()).count());
-            g_latencyIsStale.store(false);
-        }
-        else if (lastDetectionArrival != std::chrono::steady_clock::time_point::min() &&
-            controlStepCompletedAt - lastDetectionArrival >
-                std::chrono::milliseconds(trackerStaleTimeoutMs(captureFps.load())))
-            g_latencyIsStale.store(true);
-
         // Stateful nodes belong to every evaluated branch, including conditions
         // in Auto Trigger/Stabilization. An inactive tracking output cannot clear their history.
         mouseThread.retainGraphStates(actions.activePredictionKeys,actions.activeWindKeys);

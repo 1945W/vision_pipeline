@@ -148,9 +148,10 @@ void draw_debug()
             deviceName,device.connected?"Connected":"Disconnected",
             static_cast<unsigned long long>(device.reconnectCount),
             static_cast<unsigned long long>(device.writeFailures));
-        ImGui::Text("Last write: %.2f ms  |  Queue: %zu  |  Dropped: %llu",
-            device.lastWriteMs,device.queueDepth,
+        ImGui::Text("Last write: %.2f ms (EMA %.2f)  |  Queue: %zu  |  Dropped: %llu",
+            device.lastWriteMs,g_deviceWriteEmaMs.load(),device.queueDepth,
             static_cast<unsigned long long>(device.droppedCommands));
+        ImGui::Text("Control-to-dispatch completion: %.2f ms",g_deviceDispatchMs.load());
         if(!device.lastError.empty())ImGui::TextWrapped("Last output error: %s",device.lastError.c_str());
         OverlayUI::EndSection();
     }
