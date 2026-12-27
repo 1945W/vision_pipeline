@@ -9,6 +9,7 @@
 #include "nodes/vision_outputs.h"
 #include "keyboard/graph_key_state.h"
 #include "trackerTarget.h"
+#include "config_backup_tests.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,7 +37,10 @@ std::atomic<bool> input_method_changed{ false };
 std::atomic<bool> detection_resolution_changed{ false };
 std::atomic<int> captureFps{ 60 };
 std::atomic<double> g_inferenceFps{ 0.0 };
-std::atomic<double> g_endToEndLatencyMs{ 0.0 };
+std::atomic<double> g_captureToControlMs{ 0.0 };
+std::atomic<bool> g_latencyIsStale{ true };
+std::atomic<double> g_captureStageMs{ 0.0 };
+std::atomic<double> g_trackingStageMs{ 0.0 };
 std::atomic<int> g_trackingTelemetryState{ 0 };
 std::mutex g_trackerDebugMutex;
 std::vector<TrackDebugInfo> g_trackerDebugTracks;
@@ -83,6 +87,7 @@ struct FakeState
     int ups = 0;
     bool blockMoves = false;
     int blockAtMove = 1;
+    int moveDelayMs = 0;
     bool unblock = false;
 };
 
@@ -103,6 +108,10 @@ public:
         state_->cv.wait(lock, [&] {
             return !state_->blockMoves || state_->moves < state_->blockAtMove || state_->unblock;
         });
+        const int delayMs = state_->moveDelayMs;
+        lock.unlock();
+        if (delayMs > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
         return true;
     }
     bool leftDown() override
@@ -161,6 +170,15 @@ void resetFixture()
 {
     {std::lock_guard<std::mutex> lock(NodeVision::drawingMutex);NodeVision::drawingCalls=0;NodeVision::testDrawing.reset();}
     shouldExit = false;
+    g_captureToControlMs = 0.0;
+    g_deviceWriteMs = 0.0;
+    g_deviceWriteEmaMs = 0.0;
+    g_deviceDispatchMs = 0.0;
+    g_endToEndLatencyMs = 0.0;
+    g_latencySampleTimestampMs = 0;
+    g_latencyIsStale = true;
+    g_mouseQueueDropped = 0;
+    g_mouseQueueDepth = 0;
     trackinging = true;
     graphtrackingActive = false;
     editorInputCaptured = false;
@@ -193,7 +211,8 @@ void resetFixture()
     auto workspace=NodeGraph::defaults();
     NodeGraph::migrateLegacySettings(workspace,config,true);
     std::string graphError;
-    require(NodeGraph::service().publish(workspace,graphError),"Could not reset graph fixture");
+    if(!NodeGraph::service().publish(workspace,graphError))
+        throw std::runtime_error("Could not reset graph fixture: "+graphError);
 }
 
 void setNodeParameter(NodeGraph::NodeKind kind,const char* key,double value)
@@ -255,6 +274,51 @@ void stopDiscardsBacklog()
     require(state->moves == 1, "Stop must discard the backlog, not drain it");
 }
 
+void boundedMouseQueueCountsDropsOnOverflow()
+{
+    resetFixture();
+    auto state = std::make_shared<FakeState>();
+    state->blockMoves = true;
+    FakeInput device(state);
+    auto mouse = makeMouse(&device);
+    UnblockOnExit cleanup{ state };
+    mouse->dispatchGraphMovement(NodeGraph::Movement{ { { 1, 0 } } });
+    waitFor(state, [&] { return state->moves == 1; }, "Worker did not start the first move");
+    for (int i = 0; i < 10; ++i)
+        mouse->dispatchGraphMovement(NodeGraph::Movement{ { { 1, 0 } } });
+    require(g_mouseQueueDepth.load() == 5 && g_mouseQueueDropped.load() == 5,
+        "Mouse queue overflow did not count each evicted command");
+    unblock(state);
+    mouse->stop();
+}
+
+void latencyTelemetryMarksStaleWhenDetectionsPause()
+{
+    resetFixture();
+    auto state = std::make_shared<FakeState>();
+    state->moveDelayMs = 15;
+    FakeInput device(state);
+    auto mouse = makeMouse(&device);
+    MouseLoop loop(*mouse);
+    publishObject();
+    const auto freshDeadline = Clock::now() + 2s;
+    while (g_latencyIsStale.load() && Clock::now() < freshDeadline)
+        std::this_thread::sleep_for(2ms);
+    require(!g_latencyIsStale.load(), "A processed detection did not publish fresh latency");
+    mouse->dispatchGraphMovement(NodeGraph::Movement{ { { 1, 0 } } });
+    waitFor(state, [&] { return state->moves > 0; }, "Delayed movement was not dispatched");
+    const auto writeDeadline = Clock::now() + 2s;
+    while (g_deviceWriteMs.load() < 10.0 && Clock::now() < writeDeadline)
+        std::this_thread::sleep_for(2ms);
+    require(g_deviceWriteMs.load() >= 10.0 &&
+        g_endToEndLatencyMs.load() >= g_captureToControlMs.load() + g_deviceDispatchMs.load() - 0.1,
+        "E2E latency did not include measured device dispatch duration");
+    const auto staleDeadline = Clock::now() + 2s;
+    while (!g_latencyIsStale.load() && Clock::now() < staleDeadline)
+        std::this_thread::sleep_for(2ms);
+    require(g_latencyIsStale.load(), "Latency remained fresh after detections paused");
+}
+
 void deviceSwitchReleasesOldButton()
 {
     resetFixture();
@@ -279,6 +343,7 @@ void splitMouseConversionMatchesCombined()
         auto node=NodeGraph::defaultNode(NodeGraph::NodeKind::MouseDelta,1);
         node.parameters["fov_x"]=110;node.parameters["fov_y"]=75;node.parameters["sens"]=sensitivity;
         node.parameters["yaw"]=0.031;node.parameters["pitch"]=0.027;node.parameters["fov_scaled"]=scaled;node.parameters["base_fov"]=100;node.parameters["legacy_fps"]=1;
+        node.parameters["deceleration_radius_px"]=0;
         mouse->setCaptureResolution(size);captureFps=fps;
         const NodeGraph::Point center{size*0.5,size*0.5},point{center.x+0.173*size,center.y-0.119*size};
         const auto original=mouse->graphMouseDelta(point.x,point.y,speed,center,node);
@@ -298,17 +363,36 @@ void xyRatioScalesOnlyVerticalMovement()
     auto node=NodeGraph::defaultNode(NodeGraph::NodeKind::MouseDelta,1);
     node.parameters["fov_x"]=node.parameters["fov_y"]=90;
     node.parameters["sens"]=node.parameters["yaw"]=node.parameters["pitch"]=1;
-    const auto balanced=mouse->graphMouseDelta(160,240,1,{160,160},node);
+    node.parameters["deceleration_radius_px"]=0;
+    for(const NodeGraph::Point calibration: {NodeGraph::Point{}, NodeGraph::Point{2,3}})
+    for(double pointX: {160.0,200.0})
+    {
+        node.parameters["xy_ratio"]=50;
+        const auto balanced=mouse->graphMouseDelta(pointX,240,1,{160,160},node,-1,calibration);
+        node.parameters["xy_ratio"]=0;
+        const auto lower=mouse->graphMouseDelta(pointX,240,1,{160,160},node,-1,calibration);
+        node.parameters["xy_ratio"]=100;
+        const auto upper=mouse->graphMouseDelta(pointX,240,1,{160,160},node,-1,calibration);
+        require(balanced.hasPreciseCounts&&lower.hasPreciseCounts&&upper.hasPreciseCounts,
+            "Mouse conversion did not preserve precise count values");
+        require((pointX==160||balanced.preciseCounts.x!=0)&&
+            std::abs(lower.preciseCounts.y-balanced.preciseCounts.y*0.2)<1e-9&&
+            std::abs(upper.preciseCounts.y-balanced.preciseCounts.y*1.8)<1e-9&&
+            balanced.preciseCounts.x==lower.preciseCounts.x&&balanced.preciseCounts.x==upper.preciseCounts.x,
+            "X/Y ratio did not scale vertical movement around the balanced midpoint");
+    }
+
+    node.parameters["xy_ratio"]=50;
+    const auto balanced=NodeGraph::pixelsToCounts({40,80},NodeGraph::mouseCalibration(node,{320,320}));
     node.parameters["xy_ratio"]=0;
-    const auto lower=mouse->graphMouseDelta(160,240,1,{160,160},node);
+    const auto lower=NodeGraph::pixelsToCounts({40,80},NodeGraph::mouseCalibration(node,{320,320}));
     node.parameters["xy_ratio"]=100;
-    const auto upper=mouse->graphMouseDelta(160,240,1,{160,160},node);
-    require(balanced.hasPreciseCounts&&lower.hasPreciseCounts&&upper.hasPreciseCounts,
-        "Mouse conversion did not preserve precise count values");
-    require(std::abs(lower.preciseCounts.y-balanced.preciseCounts.y*0.2)<1e-9&&
+    const auto upper=NodeGraph::pixelsToCounts({40,80},NodeGraph::mouseCalibration(node,{320,320}));
+    require(balanced.hasPreciseCounts&&lower.hasPreciseCounts&&upper.hasPreciseCounts&&balanced.preciseCounts.x!=0&&
+        std::abs(lower.preciseCounts.y-balanced.preciseCounts.y*0.2)<1e-9&&
         std::abs(upper.preciseCounts.y-balanced.preciseCounts.y*1.8)<1e-9&&
         balanced.preciseCounts.x==lower.preciseCounts.x&&balanced.preciseCounts.x==upper.preciseCounts.x,
-        "X/Y ratio did not scale vertical movement around the balanced midpoint");
+        "Split mouse conversion did not apply the X/Y ratio only to vertical movement");
 }
 void configProfilesPersistIndependently()
 {
@@ -325,14 +409,47 @@ void configProfilesPersistIndependently()
     Config profiles{};
     require(profiles.loadConfig(configPath.string()),"Could not load profile test config");
     profiles.xy_ratio=12;profiles.prediction_lead=25;profiles.sticky_lock=40;
+    profiles.action_zone_width=280;profiles.deceleration_curve=2.1f;profiles.fixed_input_size=true;
     require(profiles.saveProfile(1),"Could not save the first tuning profile");
     profiles.xy_ratio=88;profiles.prediction_lead=75;profiles.sticky_lock=90;
+    profiles.action_zone_width=320;profiles.deceleration_curve=1.2f;profiles.fixed_input_size=false;
     require(profiles.saveProfile(2),"Could not save the second tuning profile");
-    require(profiles.loadProfile(1)&&profiles.xy_ratio==12&&profiles.prediction_lead==25&&profiles.sticky_lock==40,
+    require(profiles.loadProfile(1)&&profiles.xy_ratio==12&&profiles.prediction_lead==25&&profiles.sticky_lock==40&&
+        profiles.action_zone_width==280&&profiles.deceleration_curve==2.1f&&profiles.fixed_input_size,
         "Loading profile 1 did not restore its independent tuning values");
-    require(profiles.loadProfile(2)&&profiles.xy_ratio==88&&profiles.prediction_lead==75&&profiles.sticky_lock==90,
+    require(profiles.loadProfile(2)&&profiles.xy_ratio==88&&profiles.prediction_lead==75&&profiles.sticky_lock==90&&
+        profiles.action_zone_width==320&&profiles.deceleration_curve==1.2f&&!profiles.fixed_input_size,
         "Loading profile 2 did not restore its independent tuning values");
     require(!profiles.saveProfile(0)&&!profiles.loadProfile(4),"An invalid profile index was accepted");
+}
+void profileOneStartsWithBaselineDefaults()
+{
+    const auto directory=std::filesystem::temp_directory_path()/
+        ("vp_profile_one_defaults_"+std::to_string(Clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    struct Cleanup
+    {
+        std::filesystem::path path;
+        ~Cleanup(){std::error_code error;std::filesystem::remove_all(path.parent_path(),error);}
+    } cleanup{directory/"config.ini"};
+    const auto path=directory/"config.ini";
+    Config baseline{};
+    require(baseline.loadConfig(path.string()),"Could not create baseline configuration");
+    require(baseline.detection_resolution==512&&baseline.capture_fps==120&&
+        baseline.virtual_camera_width==1280&&baseline.virtual_camera_heigth==720&&
+        baseline.virtual_camera_name=="NVision 2.0 [DSHOW #0]",
+        "Baseline capture defaults did not request 1280x720 at 120 FPS with DirectShow");
+    require(baseline.confidence_threshold==0.5f&&baseline.action_zone_width==280&&
+        baseline.action_zone_height==280&&baseline.target_y_anchor==0.35f&&
+        baseline.target_stickiness==40.0f&&baseline.tracking_smoothing==0.35f&&
+        baseline.minSpeedMultiplier==0.5f&&baseline.maxSpeedMultiplier==0.5f&&
+        baseline.deceleration_radius_px==85.0f&&baseline.deceleration_curve==1.8f&&
+        baseline.inner_deadzone_px==6.0f&&baseline.outer_deadzone_px==12.0f&&
+        baseline.predictionInterval==0.010f&&baseline.fixed_input_size&&!baseline.verbose,
+        "Baseline tracking, DirectML, or logging defaults were not initialized");
+    require(baseline.loadProfile(1)&&baseline.detection_resolution==512&&baseline.capture_fps==120&&
+        baseline.action_zone_width==280&&baseline.target_y_anchor==0.35f,
+        "A new Profile 1 did not persist the baseline preset");
 }
 void captureGeometryUsesOnlyNodeTuning()
 {
@@ -362,6 +479,82 @@ void motionFeedbackUsesOnlyGraphCalibration()
     waitFor(state,[&]{return state->moves==2;},"Graph movement did not dispatch");
     mouse->stop();const auto motion=mouse->getMotionCompensationSince(since);
     require(motion.first==8&&std::abs(motion.second-(6+5*calibration.y))<1e-9,"Motion feedback ignored graph calibration or read global tuning");
+}
+
+void nearestSelectionPreservesDetectionGeometry()
+{
+    ObjectSelectionSettings settings;
+    settings.filterClasses=false;
+    settings.preferHead=false;
+    const std::vector<cv::Rect> boxes{cv::Rect(140,120,40,80)};
+    for (const int classId : {0, 1})
+    {
+        for (const double anchor : {0.0, 0.35, 1.0})
+        {
+            settings.targetYAnchor=anchor;
+            const std::unique_ptr<vision_pipelineObject> selected(
+                sortObjects(boxes,{classId},320,320,false,settings));
+            require(selected&&selected->x==140&&selected->y==120&&
+                selected->w==40&&selected->h==80&&
+                selected->pivotX==160&&std::abs(selected->pivotY-(120+80*anchor))<1e-9,
+                "Nearest selection changed the detection box or lost its tracking anchor");
+        }
+    }
+}
+
+void autoTriggerScopeUsesDetectionGeometry()
+{
+    resetFixture();
+    NodeGraph::Context context;
+    context.trackingHeld = true;
+    context.center = {160, 160};
+    auto frame = std::make_shared<NodeGraph::DetectionFrame>();
+    frame->width = frame->height = 320;
+    frame->objects = {{140, 120, 40, 80, 0, 0.9}};
+    context.detections = frame;
+    bool observed = true;
+    context.selectObject = [&](int, const NodeGraph::DetectionStream& stream, bool, const NodeGraph::Node& node) {
+        std::vector<cv::Rect> boxes;
+        std::vector<int> classes;
+        for (const auto& detection : stream->objects)
+        {
+            boxes.emplace_back(static_cast<int>(detection.x), static_cast<int>(detection.y),
+                static_cast<int>(detection.width), static_cast<int>(detection.height));
+            classes.push_back(detection.classId);
+        }
+        ObjectSelectionSettings settings;
+        settings.targetYAnchor = NodeGraph::parameter(node, "target_y_anchor");
+        const std::unique_ptr<vision_pipelineObject> object(sortObjects(boxes, classes, 320, 320, false, settings));
+        NodeGraph::ObjectData result;
+        if (object)
+        {
+            result.x = object->x; result.y = object->y;
+            result.width = object->w; result.height = object->h;
+            result.point = {object->pivotX, object->pivotY};
+            result.classId = object->classId;
+            result.valid = true; result.observed = observed;
+        }
+        return result;
+    };
+
+    for (double anchor : {0.0, 0.35, 1.0})
+    {
+        setNodeParameter(NodeGraph::NodeKind::ChooseObject, "target_y_anchor", anchor);
+        require(NodeGraph::service().evaluate(context).autoTrigger,
+            "Centered detection must be in scope regardless of its tracking anchor");
+    }
+    frame = std::make_shared<NodeGraph::DetectionFrame>(*frame);
+    frame->objects[0].x = 200;
+    context.detections = frame;
+    require(!NodeGraph::service().evaluate(context).autoTrigger, "Outside detection must not trigger");
+    frame = std::make_shared<NodeGraph::DetectionFrame>(*frame);
+    frame->objects[0].x = 140;
+    context.detections = frame;
+    observed = false;
+    require(!NodeGraph::service().evaluate(context).autoTrigger, "Unobserved detection must not trigger");
+    observed = true;
+    setNodeParameter(NodeGraph::NodeKind::AutoTriggerEnabled, "enabled", 0);
+    require(!NodeGraph::service().evaluate(context).autoTrigger, "Disabled Auto-Trigger must not trigger");
 }
 
 void autoTriggerHoldsThenReleasesWhenDisabled()
@@ -1013,6 +1206,8 @@ void selectionNodesUseTheirOwnFilteredStreams()
         for(const auto& entry:std::vector<std::pair<int,K>>{{1,K::Detections},{2,K::FilterClasses},{3,K::ObjectTracker},
             {4,K::Boolean},{5,K::ObjectObserved}}) graph.nodes.push_back(NodeGraph::defaultNode(entry.second,entry.first));
         graph.nodes[1].parameters["class_a"]=index;graph.nodes[1].parameters["class_b_enabled"]=0;
+        graph.nodes[2].parameters["confidence_threshold"]=0.15;
+        graph.nodes[2].parameters["target_y_anchor"]=index==0?0.1:0.9;
         graph.nodes[3].value=1;
         graph.links={{1,0,2,0},{2,0,3,0},{4,0,3,1},{3,0,5,0}};
         if(index==0)
@@ -1038,12 +1233,31 @@ void selectionNodesUseTheirOwnFilteredStreams()
         std::this_thread::sleep_for(10ms);
         const auto telemetry=NodeGraph::service().telemetry();bool first=false,second=false;
         for(const auto& sample:telemetry.graphs[0])if(sample.nodeId==3&&sample.value.valid)
-            first=sample.value.Object.valid&&sample.value.Object.classId==0&&std::abs(sample.value.Object.confidence-0.25)<0.001;
+            first=sample.value.Object.valid&&sample.value.Object.classId==0&&std::abs(sample.value.Object.confidence-0.25)<0.001&&
+                std::abs(sample.value.Object.point.y-128.0)<0.001;
         for(const auto& sample:telemetry.graphs[1])if(sample.nodeId==3&&sample.value.valid)
-            second=sample.value.Object.valid&&sample.value.Object.classId==1&&std::abs(sample.value.Object.confidence-0.95)<0.001;
+            second=sample.value.Object.valid&&sample.value.Object.classId==1&&std::abs(sample.value.Object.confidence-0.95)<0.001&&
+                std::abs(sample.value.Object.point.y-147.0)<0.001;
         matched=first&&second;
     }
     require(matched,"Each selection node must consume its own filtered list, class and confidence");
+
+    require(detectionBuffer.setForGeneration(detectionBuffer.currentGeneration(),
+        {cv::Rect(200,120,20,30)},{1},{0.8f},Clock::now()),"Remaining detection must publish");
+    bool retainedIndependently=false;
+    for(int attempt=0;attempt<20&&!retainedIndependently;++attempt)
+    {
+        std::this_thread::sleep_for(5ms);
+        const auto telemetry=NodeGraph::service().telemetry();bool missingFirst=false,observedSecond=false;
+        for(const auto& sample:telemetry.graphs[0])if(sample.nodeId==3&&sample.value.valid)
+            missingFirst=sample.value.Object.valid&&!sample.value.Object.observed&&sample.value.Object.missedFrames==1&&
+                sample.value.Object.classId==0&&std::abs(sample.value.Object.confidence-0.25)<0.001;
+        for(const auto& sample:telemetry.graphs[1])if(sample.nodeId==3&&sample.value.valid)
+            observedSecond=sample.value.Object.valid&&sample.value.Object.observed&&sample.value.Object.missedFrames==0&&
+                sample.value.Object.classId==1&&std::abs(sample.value.Object.confidence-0.8)<0.001;
+        retainedIndependently=missingFirst&&observedSecond;
+    }
+    require(retainedIndependently,"Each selection node must retain its own tracker state when the other stream changes");
 }
 void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
 {
@@ -1093,17 +1307,45 @@ void trackingSmoothingAndDeadzoneApplyToSelectedPoints()
             "Target deadzone did not suppress correction at the capture center");
     }
 }
+void trackingControllerGatesAndDecelerates()
+{
+    auto mouse=makeMouse(nullptr);
+    auto node=NodeGraph::defaultNode(NodeGraph::NodeKind::MouseDelta,1);
+    node.parameters["fov_x"]=90;node.parameters["fov_y"]=90;
+    node.parameters["sens"]=1;node.parameters["yaw"]=1;node.parameters["pitch"]=1;
+    node.parameters["action_zone_width"]=300;node.parameters["action_zone_height"]=300;
+    node.parameters["deceleration_radius_px"]=80;node.parameters["deceleration_curve"]=1.8;
+    node.parameters["inner_deadzone_px"]=5;node.parameters["outer_deadzone_px"]=10;
+    const NodeGraph::Point center{160,160};
+    require(mouse->graphMouseDelta(311,160,1,center,node).steps.empty(),
+        "Targets outside the action zone generated movement");
+    const auto nearMovement=mouse->graphMouseDelta(210,160,1,center,node);
+    require(!nearMovement.steps.empty(),"Targets inside the action zone did not generate movement");
+    require(std::hypot(nearMovement.preciseCounts.x*nearMovement.pixelScaleX,
+        nearMovement.preciseCounts.y*nearMovement.pixelScaleY)<=50.001,
+        "Near-target deceleration exceeded the remaining error distance");
+    require(mouse->graphMouseDelta(164,160,1,center,node).steps.empty(),
+        "Inner lock deadzone did not stop movement");
+    require(mouse->graphMouseDelta(168,160,1,center,node).steps.empty(),
+        "Deadzone lock was released before the outer threshold");
+    require(!mouse->graphMouseDelta(171,160,1,center,node).steps.empty(),
+        "Deadzone lock was not released beyond the outer threshold");
+}
 void applicationReloadPreservesGraphSettings()
 {
     resetFixture();Config current=config;current.capture_method="duplication_api";current.ai_model="graph.onnx";current.capture_fps=91;current.arduino_port="COM4";
     const auto path=std::filesystem::temp_directory_path()/("vp_app_reload_"+std::to_string(Clock::now().time_since_epoch().count())+".ini");
     struct Cleanup{std::filesystem::path path;~Cleanup(){std::error_code error;std::filesystem::remove(path,error);}} cleanup{path};
-    {std::ofstream file(path);file<<"capture_method = udp_capture\ndetection_resolution = 640\ncapture_fps = 30\nai_model = unrelated.onnx\nfovX = 120\ntracking_smoothing = 3.5\ntarget_deadzone = 4.5\ntarget_switch_delay_ms = 350\narduino_port = COM99\ninput_method = ARDUINO\nbutton_exit = F10\nlocal_mcp_enabled = false\n[Games]\nOTHER = 10,0.05,0.05\n";}
+    {std::ofstream file(path);file<<"capture_method = udp_capture\ndetection_resolution = 640\ncapture_fps = 30\nai_model = unrelated.onnx\nfovX = 120\ntracking_smoothing = 3.5\ntarget_deadzone = 4.5\ntarget_switch_delay_ms = 350\naction_zone_width = 275\naction_zone_height = 260\ndeceleration_radius_px = 125\ndeceleration_curve = 2.2\ninner_deadzone_px = 6\nouter_deadzone_px = 12\nfixed_input_size = false\narduino_port = COM99\ninput_method = ARDUINO\nbutton_exit = F10\nlocal_mcp_enabled = false\n[Games]\nOTHER = 10,0.05,0.05\n";}
     const auto previous=current;require(current.reloadApplicationSettings(path.string()),"Application reload failed");
     require(current.capture_method=="duplication_api"&&current.detection_resolution==320&&current.capture_fps==91&&current.ai_model=="graph.onnx"&&current.fovX==previous.fovX,"Reload imported old INI values into graph-owned runtime settings");
     require(current.arduino_port=="COM99"&&current.button_exit==std::vector<std::string>{"F10"}&&!current.sameInputDeviceSettings(previous),"Application reload lost device/hotkey changes");
     require(current.tracking_smoothing==3.5f&&current.target_deadzone==4.5f&&current.target_switch_delay_ms==350,
         "Tracking control values were not reloaded from config.ini");
+    require(current.action_zone_width==275&&current.action_zone_height==260&&
+        current.deceleration_radius_px==125&&current.deceleration_curve==2.2f&&
+        current.inner_deadzone_px==6&&current.outer_deadzone_px==12&&!current.fixed_input_size,
+        "Tracking controller and fixed-input settings were not reloaded");
     require(!current.local_mcp_enabled,"Application reload re-enabled disabled MCP access");
     auto uiOnly=current;uiOnly.overlay_opacity=252;require(uiOnly.sameInputDeviceSettings(current),"An appearance change requires a device reconnect");
     current.makcu_firmware="Medius";
@@ -1119,6 +1361,7 @@ void trackerSwitchDelayUsesElapsedTime()
     ObjectSelectionSettings settings;
     settings.filterClasses=false;settings.preferHead=false;settings.mergeHeadBody=false;settings.applyOffsets=false;
     settings.targetSwitchDelayMs=100;
+    settings.actionZoneWidth=100;settings.actionZoneHeight=100;settings.maxMissedFrames=2;
     MultiObjectTracker tracker;
     const auto start=Clock::now();
     const std::vector<cv::Rect> firstTarget{cv::Rect(20,140,20,40)};
@@ -1142,7 +1385,7 @@ void trackerSwitchDelayUsesElapsedTime()
     tracker.update({}, {},320,320,false,true,settings,{},start+50ms);
     require(tracker.getLockedTrackId()==disappearing,"Missing target was released before the delay");
     tracker.update({}, {},320,320,false,true,settings,{},start+151ms);
-    require(tracker.getLockedTrackId()==-1,"Missing target remained locked past the delay");
+    require(tracker.getLockedTrackId()==-1,"Target was not released after the configured missed-frame limit");
 
     tracker.reset();
     tracker.update(firstTarget,firstClass,320,320,false,true,settings,{},start);
@@ -1152,7 +1395,56 @@ void trackerSwitchDelayUsesElapsedTime()
     tracker.update({}, {},320,320,false,true,settings,{},start+149ms);
     require(tracker.getLockedTrackId()==returning,"Returning target did not reset the loss timer");
     tracker.update({}, {},320,320,false,true,settings,{},start+251ms);
-    require(tracker.getLockedTrackId()==-1,"Reset loss timer did not expire after the full delay");
+    require(tracker.getLockedTrackId()==-1,"Returning target did not expire after the configured missed-frame limit");
+}
+void trackerAnchorFilterAndActionZoneStickiness()
+{
+    ObjectSelectionSettings settings;
+    settings.filterClasses=false;settings.preferHead=false;settings.mergeHeadBody=false;
+    settings.targetYAnchor=0.35;settings.trackingSmoothing=1.0;
+    settings.actionZoneWidth=280;settings.actionZoneHeight=280;
+    MultiObjectTracker tracker;
+    const auto start=Clock::now();
+    tracker.update({cv::Rect(140,100,20,40)},{0},320,320,false,true,settings,{},start);
+    const int track=tracker.getLockedTrackId();
+    tracker.update({cv::Rect(150,100,20,40)},{0},320,320,false,true,settings,{},start+16ms);
+    LockedObjectInfo info;
+    require(tracker.getLockedObject(info)&&info.trackId==track&&
+        std::abs(info.Object.pivotX-155.0)<0.1&&std::abs(info.Object.pivotY-114.0)<0.1,
+        "Tracker did not filter the proportional Y anchor before velocity estimation");
+    require(info.observedThisFrame&&std::abs(info.observedPivotX-160.0)<0.01&&
+        std::abs(info.observedPivotY-114.0)<0.01,
+        "Tracker did not preserve the unsmoothed observation");
+    require(info.observedWithinDeadzone(160,114,1)&&!info.observedWithinDeadzone(160,114,0),
+        "Tracker did not apply the observation deadzone correctly");
+    tracker.update({}, {},320,320,false,true,settings,{},start+32ms);
+    require(tracker.getLockedObject(info)&&!info.observedWithinDeadzone(160,114,1),
+        "A stale observation suppressed predicted movement");
+
+    tracker.reset();settings.mergeHeadBody=true;
+    tracker.update({cv::Rect(120,120,80,80),cv::Rect(150,140,20,20)},{0,1},
+        320,320,false,true,settings,{},start);
+    require(tracker.getLockedObject(info)&&std::abs(info.observedPivotX-160.0)<0.01&&
+        std::abs(info.observedPivotY-147.0)<0.01&&info.observedWithinDeadzone(160,160,20),
+        "Merged head observation did not retain its target anchor");
+
+    settings.mergeHeadBody=false;
+    settings.trackingSmoothing=0;settings.targetSwitchDelayMs=0;
+    tracker.reset();
+    tracker.update({cv::Rect(20,140,20,40)},{0},320,320,false,true,settings,{},start);
+    const int insideZone=tracker.getLockedTrackId();
+    tracker.update({cv::Rect(20,140,20,40),cv::Rect(140,140,20,40)},{0,0},
+        320,320,false,true,settings,{},start+16ms);
+    require(tracker.getLockedTrackId()==insideZone,
+        "Tracker switched away from a locked target that remained inside the action zone");
+
+    settings.actionZoneWidth=100;settings.actionZoneHeight=100;
+    tracker.reset();
+    tracker.update({cv::Rect(20,140,20,40)},{0},320,320,false,true,settings,{},start);
+    tracker.update({cv::Rect(20,140,20,40),cv::Rect(140,140,20,40)},{0,0},
+        320,320,false,true,settings,{},start+16ms);
+    require(tracker.getLockedTrackId()!=-1&&tracker.getLockedTrackId()!=insideZone,
+        "Tracker did not allow a target switch after the locked target left the action zone");
 }
 void trackerConfidenceHysteresisRetainsOnlyTheLockedTrack()
 {
@@ -1199,18 +1491,30 @@ int main()
 {
     const std::pair<const char*, std::function<void()>> tests[] = {
         { "tracker switch delay uses elapsed time", trackerSwitchDelayUsesElapsedTime },
+        { "tracker anchor filter and action-zone stickiness", trackerAnchorFilterAndActionZoneStickiness },
         { "tracker confidence hysteresis", trackerConfidenceHysteresisRetainsOnlyTheLockedTrack },
         { "tracking smoothing and deadzone", trackingSmoothingAndDeadzoneApplyToSelectedPoints },
+        { "action zone and progressive deceleration", trackingControllerGatesAndDecelerates },
         { "application reload preserves graph settings", applicationReloadPreservesGraphSettings },
         { "physical key nodes reject synthetic feedback", physicalKeyNodesRejectInjectedMouseButtons },
         { "idle stop and device lifetime", idleStopAndDeviceLifetime },
         { "stop discards backlog", stopDiscardsBacklog },
+        { "bounded mouse queue counts overflow drops", boundedMouseQueueCountsDropsOnOverflow },
+        { "latency telemetry goes stale on detection pause", latencyTelemetryMarksStaleWhenDetectionsPause },
         { "device switch releases button", deviceSwitchReleasesOldButton },
         { "capture geometry uses node tuning", captureGeometryUsesOnlyNodeTuning },
         { "split mouse conversion preserves precision", splitMouseConversionMatchesCombined },
         { "X/Y ratio scales vertical movement", xyRatioScalesOnlyVerticalMovement },
         { "configuration profiles persist independently", configProfilesPersistIndependently },
+        { "ESP32 configuration persists and restores", esp32SettingsPersistAndRestore },
+        { "configuration backup and restore", configBackupAndRestore },
+        { "configuration backend persists", configBackendPersists },
+        { "configuration baseline survives autosaves", configBaselineSurvivesAutosaves },
+        { "failed configuration save preserves backup", configFailedSavePreservesBackup },
+        { "Profile 1 starts with baseline defaults", profileOneStartsWithBaselineDefaults },
         { "motion feedback uses graph calibration", motionFeedbackUsesOnlyGraphCalibration },
+        { "nearest selection preserves detection geometry", nearestSelectionPreservesDetectionGeometry },
+        { "auto-Trigger scope uses detection geometry", autoTriggerScopeUsesDetectionGeometry },
         { "auto-Trigger hold and disable", autoTriggerHoldsThenReleasesWhenDisabled },
         { "loop exit releases button", loopExitReleasesButton },
         { "pause rejects late inference", pauseRejectsLateResultsAndReleasesButton },

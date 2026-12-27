@@ -226,14 +226,10 @@ void DecodeFeatureMajorPredictions(
     if (!output || rows < classBase + numClasses || cols <= 0 || numClasses <= 0)
         return;
 
-    detections.reserve(detections.size() + 256);
+    detections.reserve(detections.size() + static_cast<size_t>(cols));
 
     for (int i = 0; i < cols; ++i)
     {
-        const float cx = output[0 * cols + i];
-        const float cy = output[1 * cols + i];
-        const float ow = output[2 * cols + i];
-        const float oh = output[3 * cols + i];
         const float objectness = usesObjectness ? output[4 * cols + i] : 1.0f;
 
         float maxClassScore = 0.0f;
@@ -248,12 +244,15 @@ void DecodeFeatureMajorPredictions(
             }
         }
 
+        if (objectness * maxClassScore <= confThreshold)
+            continue;
+
         AddCxcywhDetection(
             detections,
-            cx,
-            cy,
-            ow,
-            oh,
+            output[0 * cols + i],
+            output[1 * cols + i],
+            output[2 * cols + i],
+            output[3 * cols + i],
             objectness * maxClassScore,
             maxClassId,
             scale,
@@ -275,7 +274,7 @@ void DecodePredictionMajorPredictions(
     if (!output || cols < classBase + numClasses || rows <= 0 || numClasses <= 0)
         return;
 
-    detections.reserve(detections.size() + 256);
+    detections.reserve(detections.size() + static_cast<size_t>(rows));
 
     for (int i = 0; i < rows; ++i)
     {
@@ -294,6 +293,9 @@ void DecodePredictionMajorPredictions(
             }
         }
 
+        if (objectness * maxClassScore <= confThreshold)
+            continue;
+
         AddCxcywhDetection(
             detections,
             det[0],
@@ -307,7 +309,7 @@ void DecodePredictionMajorPredictions(
     }
 }
 
-std::vector<Detection> DecodeYoloOutput(
+void DecodeYoloOutput(
     const float* output,
     const std::vector<int64_t>& shape,
     int numClassesHint,
@@ -315,16 +317,17 @@ std::vector<Detection> DecodeYoloOutput(
     float nmsThreshold,
     int maxDetections,
     float scale,
+    std::vector<Detection>& detections,
     std::chrono::duration<double, std::milli>* nmsTime)
 {
-    std::vector<Detection> detections;
+    detections.clear();
     if (!output)
-        return detections;
+        return;
 
     int rows = 0;
     int cols = 0;
     if (!ExtractRowsCols(shape, &rows, &cols))
-        return detections;
+        return;
 
     if (cols == 6 && LooksLikeXyxyDetections(output, rows, cols))
     {
@@ -366,6 +369,20 @@ std::vector<Detection> DecodeYoloOutput(
     }
 
     RunBoundedNms(detections, nmsThreshold, maxDetections, nmsTime);
+}
+
+std::vector<Detection> DecodeYoloOutput(
+    const float* output,
+    const std::vector<int64_t>& shape,
+    int numClassesHint,
+    float confThreshold,
+    float nmsThreshold,
+    int maxDetections,
+    float scale,
+    std::chrono::duration<double, std::milli>* nmsTime)
+{
+    std::vector<Detection> detections;
+    DecodeYoloOutput(output, shape, numClassesHint, confThreshold, nmsThreshold, maxDetections, scale, detections, nmsTime);
     return detections;
 }
 
@@ -448,23 +465,16 @@ void NMS(std::vector<Detection>& detections, float nmsThreshold, std::chrono::du
         return;
     }
 
-    std::vector<bool> suppress(detections.size(), false);
-    std::vector<Detection> result;
-    result.reserve(detections.size());
-
+    size_t kept = 0;
     for (size_t i = 0; i < detections.size(); ++i)
     {
-        if (suppress[i]) continue;
-
-        result.push_back(detections[i]);
-
-        const cv::Rect& box_i = detections[i].box;
+        const Detection candidate = detections[i];
+        const cv::Rect& box_i = candidate.box;
         const float area_i = static_cast<float>(box_i.area());
+        bool suppressed = false;
 
-        for (size_t j = i + 1; j < detections.size(); ++j)
+        for (size_t j = 0; j < kept; ++j)
         {
-            if (suppress[j]) continue;
-
             const cv::Rect& box_j = detections[j].box;
             const cv::Rect intersection = box_i & box_j;
 
@@ -475,13 +485,17 @@ void NMS(std::vector<Detection>& detections, float nmsThreshold, std::chrono::du
 
                 if (intersection_area / union_area > nmsThreshold)
                 {
-                    suppress[j] = true;
+                    suppressed = true;
+                    break;
                 }
             }
         }
+
+        if (!suppressed)
+            detections[kept++] = candidate;
     }
 
-    detections = std::move(result);
+    detections.resize(kept);
 
     auto t1 = std::chrono::steady_clock::now();
     if (nmsTime)
@@ -515,6 +529,19 @@ std::vector<Detection> postProcessYolo(
 #endif
 
 #ifndef USE_CUDA
+void postProcessYoloDMLInto(
+    const float* output,
+    const std::vector<int64_t>& shape,
+    int numClasses,
+    float confThreshold,
+    float nmsThreshold,
+    int maxDetections,
+    std::vector<Detection>& detections,
+    std::chrono::duration<double, std::milli>* nmsTime)
+{
+    DecodeYoloOutput(output, shape, numClasses, confThreshold, nmsThreshold, maxDetections, 1.0f, detections, nmsTime);
+}
+
 std::vector<Detection> postProcessYoloDML(
     const float* output,
     const std::vector<int64_t>& shape,
@@ -525,14 +552,8 @@ std::vector<Detection> postProcessYoloDML(
     std::chrono::duration<double, std::milli>* nmsTime
 )
 {
-    return DecodeYoloOutput(
-        output,
-        shape,
-        numClasses,
-        confThreshold,
-        nmsThreshold,
-        maxDetections,
-        1.0f,
-        nmsTime);
+    std::vector<Detection> detections;
+    postProcessYoloDMLInto(output, shape, numClasses, confThreshold, nmsThreshold, maxDetections, detections, nmsTime);
+    return detections;
 }
 #endif

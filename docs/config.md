@@ -46,14 +46,14 @@ capture_use_cuda = true
 | `capture_window_title` | empty | Window title used when a window capture Object is selected. |
 | `udp_ip` | `0.0.0.0` | Sender IP filter for UDP capture. Use `0.0.0.0` to accept frames from any sender. |
 | `udp_port` | `1234` | UDP capture port. |
-| `detection_resolution` | `320` | Square inference/capture processing size. Valid values are `160`, `320`, and `640`. Higher can improve detail but costs performance. |
-| `capture_fps` | `60` | Requested capture rate. |
+| `detection_resolution` | `512` | Square scan-window/inference size. Valid values are `160`, `320`, `384`, `416`, `512`, and `640`. Higher can improve detail but costs performance. |
+| `capture_fps` | `120` | Requested capture rate. Virtual cameras try MJPG first; DirectShow candidates receive the highest automatic-selection priority. |
 | `monitor_idx` | `0` | Monitor index for monitor capture. |
 | `circle_fov_enabled` | `true` | Enables the current circular FOV limiter. |
 | `circle_fov_radius_percent` | `100` | Circle FOV radius as a percent of the processed capture area. Clamped to `1..100`. |
 | `capture_borders` | `true` | Include window borders when applicable. |
 | `capture_cursor` | `true` | Include cursor when applicable. |
-| `virtual_camera_name` | `None` | Camera name for virtual camera capture. |
+| `virtual_camera_name` | `NVision 2.0 [DSHOW #0]` | Camera name/backend identity for virtual-camera capture. DirectShow candidates are preferred; the selected backend suffix is retained. |
 | `virtual_camera_width` | `1280` | Requested virtual camera width. |
 | `virtual_camera_heigth` | `720` | Requested virtual camera height. The key is currently spelled `heigth` in the config for compatibility. |
 
@@ -87,8 +87,8 @@ See [FFmpeg sender examples](guides/udp-capture.md) and [Circle FOV setup](guide
 |---|---:|---|
 | `fovX` | `106` | Horizontal game FOV used for movement conversion. |
 | `fovY` | `74` | Vertical game FOV used for movement conversion. |
-| `minSpeedMultiplier` | `0.1` | Minimum movement multiplier. |
-| `maxSpeedMultiplier` | `0.1` | Maximum movement multiplier. |
+| `minSpeedMultiplier` | `0.5` | Minimum movement multiplier. |
+| `maxSpeedMultiplier` | `0.5` | Maximum movement multiplier. |
 | `predictionInterval` | `0.01` | Prediction time step. |
 | `prediction_futurePositions` | `20` | Number of predicted future positions to keep/draw. |
 | `draw_futurePositions` | `true` | Draws predicted future positions in supported overlays. |
@@ -102,8 +102,17 @@ See [FFmpeg sender examples](guides/udp-capture.md) and [Circle FOV setup](guide
 | `kalman_compensate_detection_delay` | `true` | Compensates for capture/inference delay. |
 | `kalman_additional_prediction_ms` | `0.0` | Extra prediction time in milliseconds. |
 | `kalman_reset_timeout_sec` | `0.5` | Resets tracking after this long without detections. |
-| `tracking_smoothing` | `0.0` | Tracking output damping, clamped to `0..20`. |
-| `target_deadzone` | `0.0` | Suppress corrections within this many pixels of the capture center, clamped to `0..20`. |
+| `tracking_smoothing` | `0.35` | EMA smoothing of selected target coordinates before velocity estimation/prediction, clamped to `0..20`. |
+| `target_deadzone` | `0.0` | Suppress corrections when the observed or smoothed target point is within this many pixels of the capture center, clamped to `0..20`. Tracker smoothing and velocity estimation remain active. |
+| `target_y_anchor` | `0.35` | Vertical target point as a fraction of the detection box height. |
+| `target_stickiness` | `40.0` | Distance-based bonus for keeping the current track. |
+| `action_zone_width` | `280` | Inner engagement-zone width in pixels, clamped to the scan window. Targets outside the zone are tracked but do not produce mouse movement. |
+| `action_zone_height` | `280` | Inner engagement-zone height in pixels, clamped to the scan window. |
+| `deceleration_radius_px` | `85.0` | Radius where movement gain progressively fades toward the target center. |
+| `deceleration_curve` | `1.8` | Power curve used by the near-target deceleration controller. |
+| `damping_factor` | `0.08` | Subtracts a fraction of filtered target velocity from each movement step. Stored on mouse-delta graph nodes. |
+| `inner_deadzone_px` | `6.0` | Enter the movement lock when the target is within this radius. |
+| `outer_deadzone_px` | `12.0` | Unlock movement only after the target passes this radius. |
 | `target_switch_delay_ms` | `150` | Delay before releasing a missing target or switching to a closer target, clamped to `0..5000`. |
 | `xy_ratio` | `50` | Vertical movement ratio relative to horizontal, clamped to `0..100` (`50` is balanced; endpoints are `0.2x` and `1.8x`). |
 | `prediction_lead` | `0` | Optional Kalman velocity lead up to `0.15` seconds (`100`), smoothly attenuated near the center deadzone. At `0`, configured lookahead is used instead. |
@@ -116,7 +125,9 @@ See [FFmpeg sender examples](guides/udp-capture.md) and [Circle FOV setup](guide
 | `easynoStabilizationstrength` | `0.0` | Stabilization compensation strength. |
 | `input_method` | `WIN32` | Output/control method. See below. |
 
-The settings overlay can save and load three tuning profiles. Each profile stores a full configuration in `profile_1.ini`, `profile_2.ini`, or `profile_3.ini` beside `config.ini`; use the Profile buttons or `F5`, `F6`, and `F7` to switch profiles. The overlay telemetry line reports capture/inference FPS, end-to-end latency, and the current target-lock state.
+The settings overlay can save and load three tuning profiles. Each profile stores a full configuration in `profile_1.ini`, `profile_2.ini`, or `profile_3.ini` beside `config.ini`; use the Profile buttons or `F5`, `F6`, and `F7` to switch profiles. The sidebar separates tracking, model, capture, visuals, input, graph, and application settings. The search field (also focused with `Ctrl+K`) filters settings cards. The Capture page shows capture, preprocess, inference, postprocess, tracking-graph, and total timings.
+
+`fixed_input_size` defaults to `true` for DML/DirectML model inference. The selected model, action-zone controls, and fixed-input choice are persisted with the configuration/profile. The model picker accepts an ONNX file outside the `models` directory. Config writes use a temporary file followed by an atomic replacement. Save Config creates `config.bak` from the previous valid configuration; Restore Backup reloads it and applies the quick settings to active graphs. The pre-edit checkpoint is kept in memory across autosaves, so it does not survive an application restart until Save Config is used.
 
 ## Input Method
 
@@ -219,9 +230,10 @@ The Teensy path sends report-ID-prefixed 64-byte packets and expects matching fi
 | `backend` | `TRT` in CUDA, `DML` in DML | Inference backend. |
 | `dml_device_id` | `0` | DirectML device index. |
 | `ai_model` | CUDA: `sunxds_0.5.6.engine`, DML: `sunxds_0.5.6.onnx` | Model file. Missing-key fallback currently uses `sunxds_0.8.0.*` for older configs. |
-| `confidence_threshold` | `0.10` | Minimum detection confidence. Missing-key fallback is `0.15`. |
+| `confidence_threshold` | `0.50` | Minimum detection confidence. Missing-key fallback is `0.50`. |
 | `nms_threshold` | `0.50` | Non-max suppression threshold. |
 | `max_detections` | `100` | Maximum detections kept per frame. Missing-key fallback is `20`. |
+| `fixed_input_size` | `true` | Use fixed model input dimensions for DML/DirectML inference. Static ONNX input shapes are also recognized. |
 | `export_enable_fp8` | `false` in generated CUDA config | TensorRT export option, CUDA builds only. Missing-key fallback is `true`. |
 | `export_enable_fp16` | `true` in CUDA | TensorRT export option, CUDA builds only. |
 
@@ -267,7 +279,8 @@ The built-in `F` hotkey toggles the settings overlay independently of `button_op
 | Key | Default | Meaning |
 |---|---:|---|
 | `overlay_opacity` | `225` | Overlay opacity, `0..255`. |
-| `overlay_ui_scale` | `1.0` | Overlay UI scale. |
+| `overlay_ui_scale` | `1.15` | Overlay UI scale, adjustable from `0.80` to `1.50`. |
+| `language` | `English` | Overlay language; currently `English` or `Русский`. |
 | `overlay_sidebar_collapsed` | `false` | Show only sidebar icons. The sidebar chevron toggles this preference; changes save automatically. |
 | `local_mcp_enabled` | `true` | Allow local workflow agents; controlled in System → Agent access. |
 | `overlay_exclude_from_capture` | `true` | Attempts to keep overlay out of captured frames. |

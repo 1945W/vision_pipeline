@@ -1,5 +1,4 @@
-﻿#define WIN32_LEAN_AND_MEAN
-#define _WINSOCKAPI_
+﻿#define _WINSOCKAPI_
 #include <windows.h>
 #include <iostream>
 #include <fstream>
@@ -10,9 +9,108 @@
 #include <filesystem>
 #include <unordered_map>
 #include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <cerrno>
+#include <cstdlib>
+#include <cctype>
+#include <limits>
+#include <iterator>
 
 #include "config.h"
 #include "modules/SimpleIni.h"
+
+namespace
+{
+std::recursive_mutex configFileMutex;
+std::atomic_uint64_t saveSequence{ 0 };
+
+std::filesystem::path temporaryConfigPath(const std::filesystem::path& target)
+{
+    auto path = target;
+    path += L".tmp." + std::to_wstring(GetCurrentProcessId()) +
+        L"." + std::to_wstring(saveSequence.fetch_add(1, std::memory_order_relaxed));
+    return path;
+}
+
+bool replaceConfigFile(const std::filesystem::path& source, const std::filesystem::path& target)
+{
+    if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return true;
+    std::error_code error;
+    std::filesystem::remove(source, error);
+    return false;
+}
+
+bool validNumber(const char* value, bool integer)
+{
+    if (!value || !*value)
+        return false;
+    errno = 0;
+    char* end = nullptr;
+    if (integer)
+    {
+        const int base = value[0] == '0' && (value[1] == 'x' || value[1] == 'X') ? 16 : 10;
+        const long number = std::strtol(value, &end, base);
+        if (number < (std::numeric_limits<int>::min)() || number > (std::numeric_limits<int>::max)())
+            return false;
+    }
+    else if (!std::isfinite(std::strtod(value, &end)))
+        return false;
+    return errno != ERANGE && end != value && *end == '\0';
+}
+
+bool validBoolean(const char* value)
+{
+    if (!value)
+        return false;
+    std::string text(value);
+    std::transform(text.begin(), text.end(), text.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return text == "true" || text == "false" || text == "yes" || text == "no" ||
+        text == "on" || text == "off" || text == "1" || text == "0";
+}
+
+// SimpleIni intentionally ignores malformed lines; reject them before loading a backup.
+bool validConfigFile(const std::filesystem::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+        return false;
+    bool root = true, foundSetting = false, first = true;
+    std::string line;
+    while (std::getline(input, line))
+    {
+        if (first && line.compare(0, 3, "\xef\xbb\xbf") == 0)
+            line.erase(0, 3);
+        first = false;
+        if (line.find('\0') != std::string::npos)
+            return false;
+        const auto start = line.find_first_not_of(" \t\r");
+        if (start == std::string::npos || line[start] == '#' || line[start] == ';')
+            continue;
+        const auto end = line.find_last_not_of(" \t\r");
+        if (line[start] == '[')
+        {
+            if (end <= start + 1 || line[end] != ']')
+                return false;
+            root = false;
+            continue;
+        }
+        const auto equals = line.find('=', start);
+        if (equals == std::string::npos || equals > end || equals == start ||
+            line.find_first_not_of(" \t", start) >= equals)
+            return false;
+        if (root)
+            foundSetting = true;
+    }
+    if (input.bad() || !foundSetting)
+        return false;
+    CSimpleIniA ini;
+    ini.SetUnicode();
+    return ini.LoadFile(path.string().c_str()) >= 0;
+}
+}
 
 std::vector<std::string> Config::splitString(const std::string& str, char delimiter)
 {
@@ -44,13 +142,27 @@ std::string Config::joinStrings(const std::vector<std::string>& vec, const std::
 
 bool Config::loadConfig(const std::string& filename)
 {
+    return loadConfigInternal(filename, false);
+}
+
+bool Config::loadConfigInternal(const std::string& filename, bool strict)
+{
+    std::lock_guard<std::recursive_mutex> lock(configFileMutex);
     std::string Object = filename.empty() ? "config.ini" : filename;
+    if (strict && !validConfigFile(Object))
+        return false;
     std::error_code absEc;
     std::filesystem::path absPath = std::filesystem::absolute(Object, absEc);
     config_path = absEc ? Object : absPath.string();
 
-    if (!std::filesystem::exists(Object))
+    std::error_code existsError;
+    const bool exists = std::filesystem::exists(Object, existsError);
+    if (existsError)
+        return false;
+    if (!exists)
     {
+        if (strict)
+            return false;
         std::cerr << "[Config] Config file does not exist, creating default config: " << Object << std::endl;
 
         // Capture
@@ -59,14 +171,14 @@ bool Config::loadConfig(const std::string& filename)
         capture_window_title = "";
         udp_ip = "0.0.0.0";
         udp_port = 1234;
-        detection_resolution = 320;
+        detection_resolution = 512;
         capture_fps = 120;
         monitor_idx = 0;
         circle_fov_enabled = true;
         circle_fov_radius_percent = 100;
         capture_borders = true;
         capture_cursor = true;
-        virtual_camera_name = "NVision 2.0";
+        virtual_camera_name = "NVision 2.0 [DSHOW #0]";
         virtual_camera_width = 1280;
         virtual_camera_heigth = 720;
 
@@ -76,8 +188,16 @@ bool Config::loadConfig(const std::string& filename)
         head_y_offset = 0.05f;
         auto_tracking = false;
         tracker_enabled = true;
-        tracking_smoothing = 0.0f;
+        tracking_smoothing = 0.35f;
         target_deadzone = 0.0f;
+        target_y_anchor = 0.35f;
+        target_stickiness = 40.0f;
+        action_zone_width = 280;
+        action_zone_height = 280;
+        deceleration_radius_px = 85.0f;
+        deceleration_curve = 1.8f;
+        inner_deadzone_px = 6.0f;
+        outer_deadzone_px = 12.0f;
         target_switch_delay_ms = 150;
         xy_ratio = 50;
         prediction_lead = 0;
@@ -86,8 +206,8 @@ bool Config::loadConfig(const std::string& filename)
         // Mouse
         fovX = 106;
         fovY = 74;
-        minSpeedMultiplier = 0.1f;
-        maxSpeedMultiplier = 0.1f;
+        minSpeedMultiplier = 0.5f;
+        maxSpeedMultiplier = 0.5f;
 
         predictionInterval = 0.01f;
         prediction_futurePositions = 20;
@@ -124,6 +244,21 @@ bool Config::loadConfig(const std::string& filename)
         arduino_port = "COM0";
         arduino_16_bit_mouse = false;
         arduino_enable_keys = false;
+
+        // ESP32-S3 HID bridge
+        esp32_com_port = "Auto";
+        esp32_baud_rate = 921600;
+        esp32_mouse_mode = false;
+        esp32_stick_deadzone = 4;
+        esp32_stick_gain = 100;
+        esp32_ema_smoothing = 25;
+        esp32_response_curve = 0;
+        esp32_min_output_boost = 0;
+        esp32_max_step_clamp = 127;
+        esp32_rapid_fire = false;
+        esp32_burst_ms = 40;
+        esp32_activation_button = 1;
+        esp32_auto_reconnect = true;
 
         // RP2350
         rp2350_baudrate = 115200;
@@ -173,14 +308,14 @@ bool Config::loadConfig(const std::string& filename)
         ai_model = "sunxds_0.5.6.onnx";
 #endif
 
-        confidence_threshold = 0.10f;
+        confidence_threshold = 0.50f;
         nms_threshold = 0.50f;
         max_detections = 100;
 #ifdef USE_CUDA
         export_enable_fp8 = false;
         export_enable_fp16 = true;
 #endif
-        fixed_input_size = false;
+        fixed_input_size = true;
 
         // CUDA
 #ifdef USE_CUDA
@@ -207,7 +342,8 @@ bool Config::loadConfig(const std::string& filename)
 
         // Overlay
         overlay_opacity = 225;
-        overlay_ui_scale = 1.0f;
+        overlay_ui_scale = 1.15f;
+        language = "English";
         overlay_sidebar_collapsed = false;
         local_mcp_enabled = true;
         overlay_exclude_from_capture = true;
@@ -295,8 +431,7 @@ bool Config::loadConfig(const std::string& filename)
         game_profiles[uni.name] = uni;
         active_game = uni.name;
 
-        saveConfig(Object);
-        return true;
+        return saveConfig(Object);
     }
 
     CSimpleIniA ini;
@@ -314,18 +449,25 @@ bool Config::loadConfig(const std::string& filename)
         return val ? std::string(val) : defval;
     };
 
+    bool validValues = true;
     auto get_bool = [&](const char* key, bool defval)
         {
+            const char* value = strict ? ini.GetValue("", key, nullptr) : nullptr;
+            if (value && !validBoolean(value)) validValues = false;
             return ini.GetBoolValue("", key, defval);
         };
 
     auto get_long = [&](const char* key, long defval)
         {
+            const char* value = strict ? ini.GetValue("", key, nullptr) : nullptr;
+            if (value && !validNumber(value, true)) validValues = false;
             return (int)ini.GetLongValue("", key, defval);
         };
 
     auto get_double = [&](const char* key, double defval)
         {
+            const char* value = strict ? ini.GetValue("", key, nullptr) : nullptr;
+            if (value && !validNumber(value, false)) validValues = false;
             return ini.GetDoubleValue("", key, defval);
         };
 
@@ -352,11 +494,26 @@ bool Config::loadConfig(const std::string& filename)
             gp.pitch = parts.size() > 2 ? std::stod(parts[2]) : gp.yaw;
             gp.fovScaled = parts.size() > 3 && (parts[3] == "true" || parts[3] == "1");
             gp.baseFOV = parts.size() > 4 ? std::stod(parts[4]) : 0.0;
+            if (strict)
+            {
+                for (size_t i : { size_t(0), size_t(1), size_t(2), size_t(4) })
+                {
+                    if (i >= parts.size()) continue;
+                    size_t consumed = 0;
+                    const double value = std::stod(parts[i], &consumed);
+                    if (consumed != parts[i].size() || !std::isfinite(value))
+                        throw std::runtime_error("invalid numeric value");
+                }
+                if (parts.size() > 3 && parts[3] != "true" && parts[3] != "false" &&
+                    parts[3] != "1" && parts[3] != "0")
+                    throw std::runtime_error("invalid boolean value");
+            }
 
             game_profiles[name] = gp;
         }
         catch (const std::exception& e)
         {
+            validValues = false;
             std::cerr << "[Config] Failed to parse profile: " << name
                 << " = " << val << " (" << e.what() << ")" << std::endl;
         }
@@ -386,8 +543,10 @@ bool Config::loadConfig(const std::string& filename)
     udp_port = get_long("udp_port", 1234);
     if (udp_port < 1 || udp_port > 65535)
         udp_port = 1234;
-    detection_resolution = get_long("detection_resolution", 320);
-    if (detection_resolution != 160 && detection_resolution != 320 && detection_resolution != 640)
+    detection_resolution = get_long("detection_resolution", 512);
+    if (detection_resolution != 160 && detection_resolution != 320 &&
+        detection_resolution != 384 && detection_resolution != 416 &&
+        detection_resolution != 512 && detection_resolution != 640)
         detection_resolution = 320;
 
     capture_fps = get_long("capture_fps", 120);
@@ -398,7 +557,7 @@ bool Config::loadConfig(const std::string& filename)
     if (circle_fov_radius_percent > 100) circle_fov_radius_percent = 100;
     capture_borders = get_bool("capture_borders", true);
     capture_cursor = get_bool("capture_cursor", true);
-    virtual_camera_name = get_string("virtual_camera_name", "NVision 2.0");
+    virtual_camera_name = get_string("virtual_camera_name", "NVision 2.0 [DSHOW #0]");
     virtual_camera_width = get_long("virtual_camera_width", 1280);
     virtual_camera_heigth = get_long("virtual_camera_heigth", 720);
 
@@ -408,12 +567,33 @@ bool Config::loadConfig(const std::string& filename)
     head_y_offset = (float)get_double("head_y_offset", 0.05);
     auto_tracking = get_bool("auto_tracking", false);
     tracker_enabled = get_bool("tracker_enabled", true);
-    tracking_smoothing = static_cast<float>(get_double("tracking_smoothing", 0.0));
+    tracking_smoothing = static_cast<float>(get_double("tracking_smoothing", 0.35));
     target_deadzone = static_cast<float>(get_double("target_deadzone", 0.0));
+    target_y_anchor = static_cast<float>(get_double("target_y_anchor", 0.35));
+    target_stickiness = static_cast<float>(get_double("target_stickiness", 40.0));
     if (!std::isfinite(tracking_smoothing)) tracking_smoothing = 0.0f;
     if (!std::isfinite(target_deadzone)) target_deadzone = 0.0f;
+    if (!std::isfinite(target_y_anchor)) target_y_anchor = 0.35f;
+    if (!std::isfinite(target_stickiness)) target_stickiness = 40.0f;
     tracking_smoothing = std::clamp(tracking_smoothing, 0.0f, 20.0f);
     target_deadzone = std::clamp(target_deadzone, 0.0f, 20.0f);
+    target_y_anchor = std::clamp(target_y_anchor, 0.0f, 1.0f);
+    target_stickiness = std::clamp(target_stickiness, 0.0f, 2048.0f);
+    action_zone_width = std::clamp(get_long("action_zone_width", 280), 1, detection_resolution);
+    action_zone_height = std::clamp(get_long("action_zone_height", 280), 1, detection_resolution);
+    deceleration_radius_px = static_cast<float>(std::clamp(
+        std::isfinite(get_double("deceleration_radius_px", 85.0)) ?
+            get_double("deceleration_radius_px", 85.0) : 85.0, 0.0, 2048.0));
+    deceleration_curve = static_cast<float>(std::clamp(
+        std::isfinite(get_double("deceleration_curve", 1.8)) ?
+            get_double("deceleration_curve", 1.8) : 1.8, 1.0, 3.0));
+    inner_deadzone_px = static_cast<float>(std::clamp(
+        std::isfinite(get_double("inner_deadzone_px", 6.0)) ?
+            get_double("inner_deadzone_px", 6.0) : 6.0, 0.0, 128.0));
+    outer_deadzone_px = static_cast<float>(std::clamp(
+        std::isfinite(get_double("outer_deadzone_px", 12.0)) ?
+            get_double("outer_deadzone_px", 12.0) : 12.0,
+        static_cast<double>(inner_deadzone_px), 256.0));
     target_switch_delay_ms = std::clamp(get_long("target_switch_delay_ms", 150), 0, 5000);
     xy_ratio = std::clamp(get_long("xy_ratio", 50), 0, 100);
     prediction_lead = std::clamp(get_long("prediction_lead", 0), 0, 100);
@@ -422,8 +602,8 @@ bool Config::loadConfig(const std::string& filename)
     // Mouse
     fovX = get_long("fovX", 106);
     fovY = get_long("fovY", 74);
-    minSpeedMultiplier = (float)get_double("minSpeedMultiplier", 0.1);
-    maxSpeedMultiplier = (float)get_double("maxSpeedMultiplier", 0.1);
+    minSpeedMultiplier = (float)get_double("minSpeedMultiplier", 0.5);
+    maxSpeedMultiplier = (float)get_double("maxSpeedMultiplier", 0.5);
 
     predictionInterval = (float)get_double("predictionInterval", 0.01);
     prediction_futurePositions = get_long("prediction_futurePositions", 20);
@@ -460,6 +640,23 @@ bool Config::loadConfig(const std::string& filename)
     arduino_port = get_string("arduino_port", "COM0");
     arduino_16_bit_mouse = get_bool("arduino_16_bit_mouse", false);
     arduino_enable_keys = get_bool("arduino_enable_keys", false);
+
+    // ESP32-S3 HID bridge
+    esp32_com_port = get_string("esp32_com_port", "Auto");
+    esp32_baud_rate = get_long("esp32_baud_rate", 921600);
+    if (esp32_baud_rate < 1)
+        esp32_baud_rate = 921600;
+    esp32_mouse_mode = get_bool("esp32_mouse_mode", false);
+    esp32_stick_deadzone = std::clamp(get_long("esp32_stick_deadzone", 4), 0, 30);
+    esp32_stick_gain = std::clamp(get_long("esp32_stick_gain", 100), 10, 250);
+    esp32_ema_smoothing = std::clamp(get_long("esp32_ema_smoothing", 25), 0, 90);
+    esp32_response_curve = std::clamp(get_long("esp32_response_curve", 0), 0, 2);
+    esp32_min_output_boost = std::clamp(get_long("esp32_min_output_boost", 0), 0, 32);
+    esp32_max_step_clamp = std::clamp(get_long("esp32_max_step_clamp", 127), 10, 127);
+    esp32_rapid_fire = get_bool("esp32_rapid_fire", false);
+    esp32_burst_ms = std::clamp(get_long("esp32_burst_ms", 40), 10, 250);
+    esp32_activation_button = std::clamp(get_long("esp32_activation_button", 1), 0, 8);
+    esp32_auto_reconnect = get_bool("esp32_auto_reconnect", true);
 
     // RP2350
     rp2350_baudrate = get_long("rp2350_baudrate", 115200);
@@ -499,7 +696,9 @@ bool Config::loadConfig(const std::string& filename)
 #ifdef USE_CUDA
     backend = "TRT";
 #else
-    backend = "DML";
+    backend = get_string("backend", "DML");
+    if (backend != "CPU" && backend != "DML")
+        backend = "DML";
     dml_device_id = get_long("dml_device_id", 0);
 #endif
 
@@ -508,9 +707,10 @@ bool Config::loadConfig(const std::string& filename)
 #else
     ai_model = get_string("ai_model", "sunxds_0.8.0.onnx");
 #endif
-    confidence_threshold = (float)get_double("confidence_threshold", 0.15);
+    confidence_threshold = (float)get_double("confidence_threshold", 0.50);
     nms_threshold = (float)get_double("nms_threshold", 0.50);
     max_detections = get_long("max_detections", 20);
+    fixed_input_size = get_bool("fixed_input_size", true);
 #ifdef USE_CUDA
     export_enable_fp8 = get_bool("export_enable_fp8", true);
     export_enable_fp16 = get_bool("export_enable_fp16", true);
@@ -541,7 +741,10 @@ bool Config::loadConfig(const std::string& filename)
 
     // Overlay
     overlay_opacity = get_long("overlay_opacity", 225);
-    overlay_ui_scale = (float)get_double("overlay_ui_scale", 1.0);
+    overlay_ui_scale = static_cast<float>(std::clamp(get_double("overlay_ui_scale", 1.15), 0.8, 1.5));
+    language = get_string("language", "English");
+    if (language != "Русский")
+        language = "English";
     overlay_sidebar_collapsed = get_bool("overlay_sidebar_collapsed", false);
     local_mcp_enabled = get_bool("local_mcp_enabled", true);
     overlay_exclude_from_capture = get_bool("overlay_exclude_from_capture", true);
@@ -658,18 +861,21 @@ bool Config::loadConfig(const std::string& filename)
     screenshot_delay = get_long("screenshot_delay", 500);
     verbose = get_bool("verbose", false);
 
-    return true;
+    return !strict || validValues;
 }
 
 bool Config::saveConfig(const std::string& filename)
 {
+    std::lock_guard<std::recursive_mutex> lock(configFileMutex);
     std::string Object = filename.empty() ? "config.ini" : filename;
     if (Object == "config.ini" && !config_path.empty())
     {
         Object = config_path;
     }
 
-    std::ofstream file(Object);
+    const std::filesystem::path targetPath(Object);
+    const auto temporaryPath = temporaryConfigPath(targetPath);
+    std::ofstream file(temporaryPath, std::ios::out | std::ios::trunc);
     if (!file.is_open())
     {
         std::cerr << "Error opening config for writing: " << Object << std::endl;
@@ -707,6 +913,14 @@ bool Config::saveConfig(const std::string& filename)
         << "tracker_enabled = " << (tracker_enabled ? "true" : "false") << "\n"
         << "tracking_smoothing = " << std::clamp(std::isfinite(tracking_smoothing) ? tracking_smoothing : 0.0f, 0.0f, 20.0f) << "\n"
         << "target_deadzone = " << std::clamp(std::isfinite(target_deadzone) ? target_deadzone : 0.0f, 0.0f, 20.0f) << "\n"
+        << "target_y_anchor = " << std::clamp(std::isfinite(target_y_anchor) ? target_y_anchor : 0.35f, 0.0f, 1.0f) << "\n"
+        << "target_stickiness = " << std::clamp(std::isfinite(target_stickiness) ? target_stickiness : 40.0f, 0.0f, 2048.0f) << "\n"
+        << "action_zone_width = " << std::clamp(action_zone_width, 1, detection_resolution) << "\n"
+        << "action_zone_height = " << std::clamp(action_zone_height, 1, detection_resolution) << "\n"
+        << "deceleration_radius_px = " << std::clamp(std::isfinite(deceleration_radius_px) ? deceleration_radius_px : 85.0f, 0.0f, 2048.0f) << "\n"
+        << "deceleration_curve = " << std::clamp(std::isfinite(deceleration_curve) ? deceleration_curve : 1.8f, 1.0f, 3.0f) << "\n"
+        << "inner_deadzone_px = " << std::clamp(std::isfinite(inner_deadzone_px) ? inner_deadzone_px : 6.0f, 0.0f, 128.0f) << "\n"
+        << "outer_deadzone_px = " << std::clamp(std::isfinite(outer_deadzone_px) ? outer_deadzone_px : 12.0f, inner_deadzone_px, 256.0f) << "\n"
         << "target_switch_delay_ms = " << std::clamp(target_switch_delay_ms, 0, 5000) << "\n"
         << "xy_ratio = " << std::clamp(xy_ratio, 0, 100) << "\n"
         << "prediction_lead = " << std::clamp(prediction_lead, 0, 100) << "\n"
@@ -764,6 +978,21 @@ bool Config::saveConfig(const std::string& filename)
         << "arduino_16_bit_mouse = " << (arduino_16_bit_mouse ? "true" : "false") << "\n"
         << "arduino_enable_keys = " << (arduino_enable_keys ? "true" : "false") << "\n\n";
 
+    file << "# ESP32-S3 HID bridge\n"
+        << "esp32_com_port = " << esp32_com_port << "\n"
+        << "esp32_baud_rate = " << (esp32_baud_rate > 0 ? esp32_baud_rate : 921600) << "\n"
+        << "esp32_mouse_mode = " << (esp32_mouse_mode ? "true" : "false") << "\n"
+        << "esp32_stick_deadzone = " << std::clamp(esp32_stick_deadzone, 0, 30) << "\n"
+        << "esp32_stick_gain = " << std::clamp(esp32_stick_gain, 10, 250) << "\n"
+        << "esp32_ema_smoothing = " << std::clamp(esp32_ema_smoothing, 0, 90) << "\n"
+        << "esp32_response_curve = " << std::clamp(esp32_response_curve, 0, 2) << "\n"
+        << "esp32_min_output_boost = " << std::clamp(esp32_min_output_boost, 0, 32) << "\n"
+        << "esp32_max_step_clamp = " << std::clamp(esp32_max_step_clamp, 10, 127) << "\n"
+        << "esp32_rapid_fire = " << (esp32_rapid_fire ? "true" : "false") << "\n"
+        << "esp32_burst_ms = " << std::clamp(esp32_burst_ms, 10, 250) << "\n"
+        << "esp32_activation_button = " << std::clamp(esp32_activation_button, 0, 8) << "\n"
+        << "esp32_auto_reconnect = " << (esp32_auto_reconnect ? "true" : "false") << "\n\n";
+
     // RP2350
     file << "# RP2350\n"
         << "rp2350_baudrate = " << rp2350_baudrate << "\n"
@@ -815,6 +1044,7 @@ bool Config::saveConfig(const std::string& filename)
         << "nms_threshold = " << nms_threshold << "\n"
         << std::setprecision(0)
         << "max_detections = " << max_detections << "\n"
+        << "fixed_input_size = " << (fixed_input_size ? "true" : "false") << "\n"
 #ifdef USE_CUDA
         << "export_enable_fp8 = " << (export_enable_fp8 ? "true" : "false") << "\n"
         << "export_enable_fp16 = " << (export_enable_fp16 ? "true" : "false") << "\n"
@@ -852,6 +1082,7 @@ bool Config::saveConfig(const std::string& filename)
         << "overlay_opacity = " << overlay_opacity << "\n"
         << std::fixed << std::setprecision(2)
         << "overlay_ui_scale = " << overlay_ui_scale << "\n"
+        << "language = " << language << "\n"
         << "overlay_sidebar_collapsed = " << (overlay_sidebar_collapsed ? "true" : "false") << "\n"
         << "local_mcp_enabled = " << (local_mcp_enabled ? "true" : "false") << "\n"
         << "overlay_exclude_from_capture = " << (overlay_exclude_from_capture ? "true" : "false") << "\n"
@@ -952,6 +1183,185 @@ bool Config::saveConfig(const std::string& filename)
     }
 
     file.close();
+    if (!file || !replaceConfigFile(temporaryPath, targetPath))
+    {
+        std::error_code cleanupError;
+        std::filesystem::remove(temporaryPath, cleanupError);
+        std::cerr << "Error atomically replacing config: " << Object << std::endl;
+        return false;
+    }
+    return true;
+}
+
+bool Config::saveConfigWithBackup(const std::string& filename)
+{
+    std::lock_guard<std::recursive_mutex> lock(configFileMutex);
+    SaveBaseline baseline;
+    return captureSaveBaseline(baseline, filename) && saveConfigWithBackup(baseline, filename);
+}
+
+bool Config::captureSaveBaseline(SaveBaseline& baseline, const std::string& filename) const
+{
+    std::lock_guard<std::recursive_mutex> lock(configFileMutex);
+    const std::string name = filename.empty() ? "config.ini" : filename;
+    const std::filesystem::path target = name == "config.ini" && !config_path.empty() ? config_path : name;
+    std::error_code error;
+    const auto absolute = std::filesystem::absolute(target, error).lexically_normal();
+    if (error)
+        return false;
+    SaveBaseline captured;
+    captured.target = absolute.string();
+    const bool exists = std::filesystem::exists(target, error);
+    if (error)
+        return false;
+    if (exists)
+    {
+        if (!std::filesystem::is_regular_file(target, error) || error)
+            return false;
+        const auto staging = temporaryConfigPath(target);
+        if (!std::filesystem::copy_file(target, staging, std::filesystem::copy_options::none, error))
+        {
+            std::error_code cleanupError;
+            std::filesystem::remove(staging, cleanupError);
+            return false;
+        }
+        Config previous = *this;
+        if (!previous.loadConfigInternal(staging.string(), true))
+        {
+            std::filesystem::remove(staging, error);
+            return false;
+        }
+        std::ifstream input(staging, std::ios::binary);
+        captured.contents.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        const bool readOk = input.is_open() && !input.bad();
+        input.close();
+        std::filesystem::remove(staging, error);
+        if (!readOk)
+            return false;
+        captured.existed = true;
+    }
+    baseline = std::move(captured);
+    return true;
+}
+
+bool Config::saveConfigWithBackup(const SaveBaseline& baseline, const std::string& filename)
+{
+    std::lock_guard<std::recursive_mutex> lock(configFileMutex);
+    const std::string name = filename.empty() ? "config.ini" : filename;
+    const std::filesystem::path target = name == "config.ini" && !config_path.empty() ? config_path : name;
+    std::error_code error;
+    const auto absolute = std::filesystem::absolute(target, error).lexically_normal();
+    if (error || baseline.target.empty() || absolute.string() != baseline.target)
+        return false;
+    if (baseline.existed)
+    {
+        auto backup = target;
+        backup.replace_extension(".bak");
+        if (backup == target)
+            return false;
+        const bool hadBackup = std::filesystem::exists(backup, error);
+        if (error || (hadBackup && (!std::filesystem::is_regular_file(backup, error) || error)))
+            return false;
+
+        const auto staging = temporaryConfigPath(backup);
+        std::ofstream output(staging, std::ios::binary | std::ios::trunc);
+        output.write(baseline.contents.data(), static_cast<std::streamsize>(baseline.contents.size()));
+        output.flush();
+        output.close();
+        if (!output)
+        {
+            std::filesystem::remove(staging, error);
+            return false;
+        }
+        std::filesystem::path recovery;
+        if (hadBackup)
+        {
+            recovery = temporaryConfigPath(backup);
+            if (!std::filesystem::copy_file(backup, recovery, std::filesystem::copy_options::none, error))
+            {
+                std::error_code cleanupError;
+                std::filesystem::remove(recovery, cleanupError);
+                std::filesystem::remove(staging, cleanupError);
+                return false;
+            }
+        }
+        if (!replaceConfigFile(staging, backup))
+        {
+            if (hadBackup)
+                std::filesystem::remove(recovery, error);
+            return false;
+        }
+        if (!saveConfig(target.string()))
+        {
+            if (hadBackup)
+            {
+                // Keep the recovery copy if a second filesystem failure prevents rollback.
+                if (!MoveFileExW(recovery.c_str(), backup.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                    std::cerr << "[Config] Could not restore previous backup; recovery copy: "
+                        << recovery.string() << std::endl;
+            }
+            else
+            {
+                std::filesystem::remove(backup, error);
+                if (error)
+                    std::cerr << "[Config] Could not remove new backup after failed save: "
+                        << backup.string() << std::endl;
+            }
+            return false;
+        }
+        if (hadBackup)
+            std::filesystem::remove(recovery, error);
+        return true;
+    }
+    return saveConfig(target.string());
+}
+
+bool Config::saveConfigWithBaseline(const SaveBaseline& baseline, const std::string& filename)
+{
+    std::lock_guard<std::recursive_mutex> lock(configFileMutex);
+    const std::string name = filename.empty() ? "config.ini" : filename;
+    const std::filesystem::path target = name == "config.ini" && !config_path.empty() ? config_path : name;
+    std::error_code error;
+    const auto absolute = std::filesystem::absolute(target, error).lexically_normal();
+    if (error || baseline.target.empty() || absolute.string() != baseline.target)
+        return false;
+    return saveConfig(target.string());
+}
+
+bool Config::restoreConfigBackup(const std::string& filename)
+{
+    std::lock_guard<std::recursive_mutex> lock(configFileMutex);
+    const std::string name = filename.empty() ? "config.ini" : filename;
+    const std::filesystem::path target = name == "config.ini" && !config_path.empty() ? config_path : name;
+    auto backup = target;
+    backup.replace_extension(".bak");
+    if (backup == target)
+        return false;
+    const auto staging = temporaryConfigPath(target);
+    std::error_code error;
+    if (!std::filesystem::copy_file(backup, staging, std::filesystem::copy_options::none, error))
+    {
+        std::error_code cleanupError;
+        std::filesystem::remove(staging, cleanupError);
+        return false;
+    }
+    Config loaded = *this;
+    if (!loaded.loadConfigInternal(staging.string(), true))
+    {
+        std::filesystem::remove(staging, error);
+        return false;
+    }
+    if (!config_path.empty())
+        loaded.config_path = config_path;
+    else
+    {
+        const auto absolute = std::filesystem::absolute(target, error);
+        loaded.config_path = error ? target.string() : absolute.string();
+    }
+    if (!replaceConfigFile(staging, target))
+        return false;
+    *this = std::move(loaded);
     return true;
 }
 
@@ -959,6 +1369,9 @@ bool Config::sameInputDeviceSettings(const Config& other) const
 {
 #define SAME(field) if(field!=other.field)return false
     SAME(input_method);SAME(arduino_baudrate);SAME(arduino_port);SAME(arduino_16_bit_mouse);SAME(arduino_enable_keys);
+    SAME(esp32_com_port);SAME(esp32_baud_rate);SAME(esp32_mouse_mode);SAME(esp32_stick_deadzone);SAME(esp32_stick_gain);
+    SAME(esp32_ema_smoothing);SAME(esp32_response_curve);SAME(esp32_min_output_boost);SAME(esp32_max_step_clamp);
+    SAME(esp32_rapid_fire);SAME(esp32_burst_ms);SAME(esp32_activation_button);SAME(esp32_auto_reconnect);
     SAME(rp2350_baudrate);SAME(rp2350_port);SAME(rp2350_16_bit_mouse);SAME(rp2350_enable_keys);
     SAME(teensy_hid_serial);SAME(teensy_hid_vid_filter);SAME(teensy_hid_pid_filter);SAME(teensy_hid_usage_page);SAME(teensy_hid_usage_id);
     SAME(teensy_hid_open_index);SAME(teensy_hid_packet_timeout_ms);SAME(teensy_hid_reconnect_interval_ms);
@@ -974,15 +1387,20 @@ bool Config::reloadApplicationSettings(const std::string& filename)
     Config next=*this;if(!next.loadConfig(filename))return false;
 #define COPY(field) field=next.field
     COPY(input_method);COPY(arduino_baudrate);COPY(arduino_port);COPY(arduino_16_bit_mouse);COPY(arduino_enable_keys);
+    COPY(esp32_com_port);COPY(esp32_baud_rate);COPY(esp32_mouse_mode);COPY(esp32_stick_deadzone);COPY(esp32_stick_gain);
+    COPY(esp32_ema_smoothing);COPY(esp32_response_curve);COPY(esp32_min_output_boost);COPY(esp32_max_step_clamp);
+    COPY(esp32_rapid_fire);COPY(esp32_burst_ms);COPY(esp32_activation_button);COPY(esp32_auto_reconnect);
     COPY(rp2350_baudrate);COPY(rp2350_port);COPY(rp2350_16_bit_mouse);COPY(rp2350_enable_keys);
     COPY(teensy_hid_serial);COPY(teensy_hid_vid_filter);COPY(teensy_hid_pid_filter);COPY(teensy_hid_usage_page);COPY(teensy_hid_usage_id);
     COPY(teensy_hid_open_index);COPY(teensy_hid_packet_timeout_ms);COPY(teensy_hid_reconnect_interval_ms);
     COPY(kmbox_net_ip);COPY(kmbox_net_port);COPY(kmbox_net_uuid);COPY(kmbox_a_pidvid);
     COPY(makcu_baudrate);COPY(makcu_port);COPY(makcu_enable_keys);COPY(makcu_firmware);
     COPY(button_Objecting);COPY(button_Trigger);COPY(button_zoom);COPY(button_exit);COPY(button_pause);COPY(button_reload_config);COPY(button_open_overlay);COPY(enable_arrows_settings);
-    COPY(tracking_smoothing);COPY(target_deadzone);COPY(target_switch_delay_ms);
+    COPY(tracking_smoothing);COPY(target_deadzone);COPY(target_y_anchor);COPY(target_stickiness);COPY(target_switch_delay_ms);
+    COPY(action_zone_width);COPY(action_zone_height);COPY(deceleration_radius_px);COPY(deceleration_curve);COPY(inner_deadzone_px);COPY(outer_deadzone_px);
+    COPY(fixed_input_size);
     COPY(xy_ratio);COPY(prediction_lead);COPY(sticky_lock);
-    COPY(overlay_opacity);COPY(overlay_ui_scale);COPY(overlay_sidebar_collapsed);COPY(overlay_exclude_from_capture);COPY(local_mcp_enabled);
+    COPY(overlay_opacity);COPY(overlay_ui_scale);COPY(language);COPY(overlay_sidebar_collapsed);COPY(overlay_exclude_from_capture);COPY(local_mcp_enabled);
     COPY(overlay_x);COPY(overlay_y);COPY(overlay_width);COPY(overlay_height);
     COPY(cpuCoreReserveCount);COPY(systemMemoryReserveMB);COPY(verbose);
 #ifdef USE_CUDA
@@ -995,6 +1413,7 @@ bool Config::reloadApplicationSettings(const std::string& filename)
 
 bool Config::saveProfile(int profile) const
 {
+    std::lock_guard<std::recursive_mutex> lock(configFileMutex);
     if (profile < 1 || profile > 3)
         return false;
     Config snapshot = *this;
@@ -1006,6 +1425,7 @@ bool Config::saveProfile(int profile) const
 
 bool Config::loadProfile(int profile)
 {
+    std::lock_guard<std::recursive_mutex> lock(configFileMutex);
     if (profile < 1 || profile > 3)
         return false;
     std::filesystem::path base = config_path.empty() ?

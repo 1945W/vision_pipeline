@@ -205,6 +205,21 @@ void assignInputDevices()
     }
 }
 
+namespace
+{
+struct ActiveExecutionState
+{
+    ActiveExecutionState()
+    {
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+    }
+
+    ~ActiveExecutionState()
+    {
+        SetThreadExecutionState(ES_CONTINUOUS);
+    }
+};
+}
 
 int main(int argc, char** argv)
 {
@@ -224,7 +239,6 @@ int main(int argc, char** argv)
         std::cin.get();
         return -1;
     }
-
     NodeEditor_Load();
 
     // Inspect the native editor without starting capture, inference or input.
@@ -234,6 +248,7 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    [[maybe_unused]] ActiveExecutionState activeExecutionState;
     NodeVision::syncCaptureConfiguration();
 
     CPUAffinityManager cpuManager;

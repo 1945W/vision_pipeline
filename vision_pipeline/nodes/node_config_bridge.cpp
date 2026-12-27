@@ -8,6 +8,15 @@
 
 namespace NodeGraph
 {
+namespace
+{
+int nextNodeId(const Graph& graph)
+{
+    for(int id=1;id<=static_cast<int>(MaxNodes)+1;++id)
+        if(std::none_of(graph.nodes.begin(),graph.nodes.end(),[&](const Node& node){return node.id==id;}))return id;
+    return 0;
+}
+}
 bool adjustActiveDefaults(Workspace& workspace,int offsetDirection,int StabilizationDirection,bool head)
 {
     bool changed=false;
@@ -48,8 +57,8 @@ bool importLegacyCalibrations(Workspace& workspace,const Config& config)
         if(exists)continue;
         auto& graph=workspace.graphs[owner];if(graph.nodes.size()>=MaxNodes)break;
         const auto& profile=config.game_profiles.at(name);auto calibration=original;
-        calibration.id=1;for(const auto& node:graph.nodes)calibration.id=std::max(calibration.id,node.id+1);
-        if(calibration.id>1000000)break;
+        calibration.id=nextNodeId(graph);
+        if(!calibration.id)break;
         calibration.disabled=true;calibration.textParameters["profile_name"]=name;
         calibration.parameters["sens"]=profile.sens;calibration.parameters["yaw"]=profile.yaw;calibration.parameters["pitch"]=profile.pitch;
         calibration.parameters["fov_scaled"]=profile.fovScaled;calibration.parameters["base_fov"]=profile.baseFOV;
@@ -172,6 +181,10 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                 set("class_player", config.class_player); set("class_head", config.class_head);
                 set("disable_PrimaryTarget", config.disable_PrimaryTarget);
                 set("body_y_offset", config.body_y_offset); set("head_y_offset", config.head_y_offset);
+                set("target_y_anchor", config.target_y_anchor);
+                set("target_stickiness", config.target_stickiness);
+                set("action_zone_width", config.action_zone_width);
+                set("action_zone_height", config.action_zone_height);
                 if (legacy || seedDefaults)
                 {
                     set("tracking_smoothing", config.tracking_smoothing);
@@ -221,12 +234,30 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                 set("snap_radius", config.snapRadius); set("near_radius", config.nearRadius);
                 set("exponent", config.speedCurveExponent); set("snap_boost", config.snapBoostFactor);
                 break;
+            case NodeKind::SharedMouseDelta:
+                set("xy_ratio", config.xy_ratio);
+                set("action_zone_width", config.action_zone_width);
+                set("action_zone_height", config.action_zone_height);
+                set("deceleration_radius_px", config.deceleration_radius_px);
+                set("deceleration_curve", config.deceleration_curve);
+                set("inner_deadzone_px", config.inner_deadzone_px);
+                set("outer_deadzone_px", config.outer_deadzone_px);
+                break;
             case NodeKind::MouseCalibration:
             case NodeKind::StabilizationProfileOutput:
             case NodeKind::MouseDelta:
             case NodeKind::MouseProfile:
                 set("fov_x", config.fovX); set("fov_y", config.fovY);
                 set("xy_ratio", config.xy_ratio);
+                if (node.kind == NodeKind::MouseDelta)
+                {
+                    set("action_zone_width", config.action_zone_width);
+                    set("action_zone_height", config.action_zone_height);
+                    set("deceleration_radius_px", config.deceleration_radius_px);
+                    set("deceleration_curve", config.deceleration_curve);
+                    set("inner_deadzone_px", config.inner_deadzone_px);
+                    set("outer_deadzone_px", config.outer_deadzone_px);
+                }
                 set("sens", profile ? profile->sens : 1); set("yaw", profile ? profile->yaw : 0.022);
                 set("pitch", profile ? profile->pitch : 0.022); set("fov_scaled", profile && profile->fovScaled);
                 set("base_fov", profile ? profile->baseFOV : 0);
@@ -341,11 +372,12 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                 const float y=keyNode->y;
                 for(size_t k=1;k<keys.size()&&graph.nodes.size()+2<=MaxNodes&&graph.links.size()+2<=MaxLinks;++k)
                 {
-                    int next=1;for(const auto& node:graph.nodes)next=std::max(next,node.id+1);
+                    const int next=nextNodeId(graph);
                     auto key=defaultNode(NodeKind::KeyHeld,next,static_cast<float>(k*256),y+192);
                     key.parameters["virtual_key"]=keys[k];graph.nodes.push_back(std::move(key));
-                    graph.nodes.push_back(defaultNode(NodeKind::Or,next+1,static_cast<float>(k*256),y+384));
-                    graph.links.push_back({previous,0,next+1,0});graph.links.push_back({next,0,next+1,1});previous=next+1;
+                    const int combined=nextNodeId(graph);
+                    graph.nodes.push_back(defaultNode(NodeKind::Or,combined,static_cast<float>(k*256),y+384));
+                    graph.links.push_back({previous,0,combined,0});graph.links.push_back({next,0,combined,1});previous=combined;
                 }
                 for(auto& link:graph.links)if(link.toNode==output&&link.toPort==0)link.fromNode=previous;
             }
@@ -356,11 +388,6 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
             // both dependencies explicit, preserving the old numeric order.
             std::vector<int> deltas;
             for (const auto& node : graph.nodes) if (node.kind == NodeKind::MouseDelta) deltas.push_back(node.id);
-            auto nextId = [&]() {
-                for (int candidate=1;candidate<=static_cast<int>(MaxNodes)+1;++candidate)
-                    if (std::none_of(graph.nodes.begin(),graph.nodes.end(),[&](const Node& node){return node.id==candidate;})) return candidate;
-                return 0;
-            };
             for (int deltaId : deltas)
             {
                 auto found=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const Node& node){return node.id==deltaId;});
@@ -376,11 +403,12 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
                 std::vector<int> additions;
                 if(needsCenter)
                 {
-                    const int centerId=nextId();graph.nodes.push_back(defaultNode(NodeKind::Center,centerId,x-256,y+128));
-                    graph.links.push_back({centerId,0,deltaId,2});additions.push_back(centerId);
+                    const int centerId=nextNodeId(graph);graph.nodes.push_back(defaultNode(NodeKind::Center,centerId,x-256,y+128));
+                    graph.links.push_back({centerId,0,deltaId,2});
+                    additions.push_back(centerId);
                 }
-                const int fpsId=nextId();graph.nodes.push_back(defaultNode(NodeKind::CaptureFps,fpsId,x-256,y+256));
-                const int normalizeId=nextId();graph.nodes.push_back(defaultNode(NodeKind::NormalizeFps,normalizeId,x,y+192));
+                const int fpsId=nextNodeId(graph);graph.nodes.push_back(defaultNode(NodeKind::CaptureFps,fpsId,x-256,y+256));
+                const int normalizeId=nextNodeId(graph);graph.nodes.push_back(defaultNode(NodeKind::NormalizeFps,normalizeId,x,y+192));
                 for(auto& link:graph.links)if(link.fromNode==deltaId)link.fromNode=normalizeId;
                 graph.links.push_back({deltaId,0,normalizeId,0});graph.links.push_back({fpsId,0,normalizeId,1});
                 additions.push_back(fpsId);additions.push_back(normalizeId);
@@ -394,7 +422,7 @@ void migrateLegacySettings(Workspace& workspace, const Config& config, bool seed
             }
         }
     }
-    if(legacy)shareMouseCalibration(workspace);
+    if(legacy) shareMouseCalibration(workspace);
     migrateWorkflowPages(workspace);
     workspace.sourceVersion = CurrentFormatVersion;
 }

@@ -19,6 +19,7 @@
 #include "Makcu.h"
 #include "RP2350.h"
 #include "Teensy41RawHid.h"
+#include "../input/esp32_hid_input.h"
 #include "config.h"
 #include "ghub.h"
 #include "rzctl.h"
@@ -83,12 +84,24 @@ public:
 
     const char* name() const override { return "ARDUINO"; }
     bool isOpen() const override { return device_ && device_->isOpen(); }
+    MouseDeviceStatus status() const override
+    {
+        MouseDeviceStatus result;
+        result.connected = isOpen();
+        if (device_)
+        {
+            result.reconnectCount = device_->reconnectCount();
+            result.writeFailures = device_->writeFailureCount();
+            result.lastError = device_->lastError();
+        }
+        return result;
+    }
     bool move(int dx, int dy) override
     {
         if (!isOpen())
             return false;
         device_->move(dx, dy);
-        return true;
+        return isOpen();
     }
     bool leftDown() override
     {
@@ -178,12 +191,24 @@ public:
 
     const char* name() const override { return "TEENSY41"; }
     bool isOpen() const override { return device_ && device_->isOpen(); }
+    MouseDeviceStatus status() const override
+    {
+        MouseDeviceStatus result;
+        result.connected = isOpen();
+        if (device_)
+        {
+            result.reconnectCount = device_->reconnectCount();
+            result.writeFailures = device_->writeFailureCount();
+            result.lastError = device_->lastError();
+        }
+        return result;
+    }
     bool move(int dx, int dy) override
     {
         if (!isOpen())
             return false;
         device_->move(dx, dy);
-        return true;
+        return isOpen();
     }
     bool leftDown() override
     {
@@ -469,12 +494,25 @@ public:
         auto makcuSerial = std::make_unique<MakcuConnection>(
             config.makcu_port,
             static_cast<unsigned int>(config.makcu_baudrate),
-            config.makcu_firmware);
+            config.makcu_firmware,
+            config.verbose);
         device_ = std::move(makcuSerial);
     }
 
     const char* name() const override { return "MAKCU"; }
     bool isOpen() const override { return device_ && device_->isOpen(); }
+    MouseDeviceStatus status() const override
+    {
+        MouseDeviceStatus result;
+        result.connected = isOpen();
+        if (device_)
+        {
+            result.reconnectCount = device_->reconnectCount();
+            result.writeFailures = device_->writeFailureCount();
+            result.lastError = device_->lastError();
+        }
+        return result;
+    }
     bool move(int dx, int dy) override
     {
         if (!isOpen())
@@ -556,6 +594,8 @@ std::optional<MouseInputMethod> ParseMouseInputMethod(const std::string& method)
         return MouseInputMethod::KmboxA;
     if (method == "MAKCU")
         return MouseInputMethod::Makcu;
+    if (method == "ESP32")
+        return MouseInputMethod::Esp32;
     return std::nullopt;
 }
 
@@ -572,6 +612,7 @@ std::string MouseInputMethodName(MouseInputMethod method)
     case MouseInputMethod::KmboxNet: return "KMBOX_NET";
     case MouseInputMethod::KmboxA: return "KMBOX_A";
     case MouseInputMethod::Makcu: return "MAKCU";
+    case MouseInputMethod::Esp32: return "ESP32";
     case MouseInputMethod::Win32:
     default:
         return "WIN32";
@@ -607,6 +648,24 @@ std::unique_ptr<IMouseInput> CreateMouseInputDevice(const Config& config)
         return std::make_unique<KmboxAMouseInput>(config.kmbox_a_pidvid);
     case MouseInputMethod::Makcu:
         return std::make_unique<MakcuMouseInput>(config);
+    case MouseInputMethod::Esp32:
+    {
+        Esp32Settings settings;
+        settings.port = config.esp32_com_port;
+        settings.baudRate = config.esp32_baud_rate;
+        settings.mouseMode = config.esp32_mouse_mode;
+        settings.stickDeadzone = config.esp32_stick_deadzone;
+        settings.stickGain = config.esp32_stick_gain;
+        settings.emaSmoothing = config.esp32_ema_smoothing;
+        settings.responseCurve = config.esp32_response_curve;
+        settings.minOutputBoost = config.esp32_min_output_boost;
+        settings.maxStepClamp = config.esp32_max_step_clamp;
+        settings.rapidFire = config.esp32_rapid_fire;
+        settings.burstMs = config.esp32_burst_ms;
+        settings.activationButton = config.esp32_activation_button;
+        settings.autoReconnect = config.esp32_auto_reconnect;
+        return std::make_unique<Esp32HidInput>(settings);
+    }
     case MouseInputMethod::Win32:
     default:
         return std::make_unique<Win32MouseInput>();

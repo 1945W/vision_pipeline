@@ -35,6 +35,14 @@ public:
     bool tracker_enabled;
     float tracking_smoothing;
     float target_deadzone;
+    float target_y_anchor;
+    float target_stickiness;
+    int action_zone_width;
+    int action_zone_height;
+    float deceleration_radius_px;
+    float deceleration_curve;
+    float inner_deadzone_px;
+    float outer_deadzone_px;
     int target_switch_delay_ms;
     int xy_ratio;
     int prediction_lead;
@@ -81,6 +89,21 @@ public:
     std::string arduino_port;
     bool arduino_16_bit_mouse;
     bool arduino_enable_keys;
+
+    // ESP32-S3 HID bridge
+    std::string esp32_com_port = "Auto";
+    int esp32_baud_rate = 921600;
+    bool esp32_mouse_mode = false;
+    int esp32_stick_deadzone = 4;
+    int esp32_stick_gain = 100;
+    int esp32_ema_smoothing = 25;
+    int esp32_response_curve = 0;
+    int esp32_min_output_boost = 0;
+    int esp32_max_step_clamp = 127;
+    bool esp32_rapid_fire = false;
+    int esp32_burst_ms = 40;
+    int esp32_activation_button = 1;
+    bool esp32_auto_reconnect = true;
 
     // RP2350
     int rp2350_baudrate;
@@ -157,6 +180,7 @@ public:
     // Overlay
     int overlay_opacity;
     float overlay_ui_scale;
+    std::string language;
     bool overlay_sidebar_collapsed = false;
     bool local_mcp_enabled = true;
     bool overlay_exclude_from_capture;
@@ -261,6 +285,20 @@ public:
 
     bool loadConfig(const std::string& filename = "config.ini");
     bool saveConfig(const std::string& filename = "config.ini");
+    // Callers must synchronize access to this Config, including runtime readers.
+    struct SaveBaseline
+    {
+    private:
+        friend class Config;
+        std::string target;
+        std::string contents;
+        bool existed = false;
+    };
+    bool captureSaveBaseline(SaveBaseline& baseline, const std::string& filename = "config.ini") const;
+    bool saveConfigWithBaseline(const SaveBaseline& baseline, const std::string& filename = "config.ini");
+    bool saveConfigWithBackup(const SaveBaseline& baseline, const std::string& filename = "config.ini");
+    bool saveConfigWithBackup(const std::string& filename = "config.ini");
+    bool restoreConfigBackup(const std::string& filename = "config.ini");
     bool reloadApplicationSettings(const std::string& filename = "config.ini");
     bool loadProfile(int profile);
     bool saveProfile(int profile) const;
@@ -268,6 +306,7 @@ public:
 
     std::string joinStrings(const std::vector<std::string>& vec, const std::string& delimiter = ",");
 private:
+    bool loadConfigInternal(const std::string& filename, bool strict);
     std::vector<std::string> splitString(const std::string& str, char delimiter = ',');
     std::string config_path;
 };

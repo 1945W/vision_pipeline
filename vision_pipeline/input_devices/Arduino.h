@@ -13,6 +13,7 @@
 #include <atomic>
 #include <mutex>
 #include <cstdint>
+#include <string>
 
 #include "serial/serial.h"
 
@@ -29,6 +30,9 @@ public:
     ~Arduino();
 
     bool isOpen() const;
+    std::uint64_t reconnectCount() const { return reconnect_count_.load(); }
+    std::uint64_t writeFailureCount() const { return write_failure_count_.load(); }
+    std::string lastError() const;
 
     void write(const std::string& data);
     std::string read();
@@ -53,7 +57,18 @@ private:
 
     void timerThreadFunc();
     void listeningThreadFunc();
+    void reconnectThreadFunc();
+    void recordError(const std::string& error);
     std::mutex write_mutex_;
+    mutable std::mutex status_mutex_;
+    std::string last_error_;
+    std::string port_;
+    unsigned int baud_rate_ = 0;
+    std::atomic<bool> reconnect_running_{ true };
+    std::atomic<std::uint64_t> reconnect_count_{ 0 };
+    std::atomic<std::uint64_t> write_failure_count_{ 0 };
+    bool has_connected_ = false;
+    std::thread reconnect_thread_;
 
 private:
     serial::Serial serial_;

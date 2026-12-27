@@ -8,6 +8,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <cmath>
 
 namespace
 {
@@ -24,7 +25,11 @@ Config settings()
     c.kalman_velocity_damping=3;c.kalman_max_velocity=30000;c.kalman_warmup_frames=4;
     c.kalman_compensate_detection_delay=true;c.kalman_additional_prediction_ms=-80;
     c.kalman_reset_timeout_sec=0.7f;c.prediction_futurePositions=36;c.draw_futurePositions=true;
-    c.tracking_smoothing=2.5f;c.target_deadzone=8.5f;c.target_switch_delay_ms=400;
+    c.tracking_smoothing=2.5f;c.target_deadzone=8.5f;c.target_y_anchor=0.35f;
+    c.target_stickiness=40;c.target_switch_delay_ms=400;
+    c.action_zone_width=280;c.action_zone_height=260;c.deceleration_radius_px=95;
+    c.deceleration_curve=2.1f;c.inner_deadzone_px=5;c.outer_deadzone_px=11;
+    c.fixed_input_size=true;
     c.minSpeedMultiplier=0.5f;c.maxSpeedMultiplier=2.0f;c.snapRadius=12;c.nearRadius=80;
     c.speedCurveExponent=10;c.snapBoostFactor=2;c.fovX=110;c.fovY=75;
     c.wind_mouse_enabled=true;c.wind_G=12;c.wind_W=8;c.wind_M=15;c.wind_D=6;
@@ -62,18 +67,85 @@ void testFreshAndPortable()
 }
 void testTrackingTuningPersistsInTrackerNode()
 {
-    auto c=settings();auto workspace=defaults();migrateLegacySettings(workspace,c,true);
+    auto c=settings();c.target_y_anchor=0.41f;c.target_stickiness=67.5f;
+    auto workspace=defaults();migrateLegacySettings(workspace,c,true);
     const auto& tracker=first(workspace,NodeKind::TrackDetections);
     require(parameter(tracker,"tracking_smoothing")==2.5,"Tracking smoothing was not migrated");
     require(parameter(tracker,"target_deadzone")==8.5,"Target deadzone was not migrated");
+    require(parameter(tracker,"target_y_anchor")==static_cast<double>(c.target_y_anchor)&&
+        parameter(tracker,"target_stickiness")==static_cast<double>(c.target_stickiness),
+        "Target anchor or stickiness was not migrated");
+    auto legacy=defaults();legacy.sourceVersion=2;
+    for(auto kind:{NodeKind::Object,NodeKind::ObjectTracker,NodeKind::ObjectNearest,NodeKind::ChooseObject})
+        legacy.graphs[0].nodes.push_back(defaultNode(kind,9000+static_cast<int>(kind)));
+    migrateLegacySettings(legacy,c);
+    for(auto kind:{NodeKind::Object,NodeKind::ObjectTracker,NodeKind::ObjectNearest,NodeKind::ChooseObject,NodeKind::TrackDetections})
+    {
+        const auto& legacyTracker=first(legacy,kind);
+        require(parameter(legacyTracker,"target_y_anchor")==static_cast<double>(c.target_y_anchor)&&
+            parameter(legacyTracker,"target_stickiness")==static_cast<double>(c.target_stickiness),
+            "Legacy target anchor or stickiness was not migrated");
+    }
+    std::string legacyEncoded,legacyError;Workspace legacyLoaded;
+    require(serialize(legacy,legacyEncoded,legacyError)&&deserialize(legacyEncoded,legacyLoaded,legacyError),legacyError.c_str());
     require(parameter(tracker,"target_switch_delay_ms")==400,"Target switch delay was not migrated");
     std::string encoded,error;require(serialize(workspace,encoded,error),error.c_str());
     Workspace loaded;require(deserialize(encoded,loaded,error),error.c_str());
-    c.tracking_smoothing=10;c.target_deadzone=1;c.target_switch_delay_ms=50;
+    c.tracking_smoothing=10;c.target_deadzone=1;c.target_y_anchor=0.5f;
+    c.target_stickiness=10;c.target_switch_delay_ms=50;
     migrateLegacySettings(loaded,c);
+    migrateLegacySettings(legacyLoaded,c);
+    for(auto kind:{NodeKind::Object,NodeKind::ObjectTracker,NodeKind::ObjectNearest,NodeKind::ChooseObject,NodeKind::TrackDetections})
+    {
+        const auto& legacyTracker=first(legacyLoaded,kind);
+        require(parameter(legacyTracker,"target_y_anchor")==static_cast<double>(0.41f)&&
+            parameter(legacyTracker,"target_stickiness")==67.5,
+            "Migrated legacy target tuning was not persisted");
+    }
     const auto& persisted=first(loaded,NodeKind::TrackDetections);
     require(parameter(persisted,"tracking_smoothing")==2.5&&parameter(persisted,"target_deadzone")==8.5&&
+        parameter(persisted,"target_y_anchor")==static_cast<double>(0.41f)&&parameter(persisted,"target_stickiness")==67.5&&
         parameter(persisted,"target_switch_delay_ms")==400,"Graph-owned tracking tuning was overwritten or not persisted");
+}
+void testTrackingControllerAndDirectMlDefaultsMigrate()
+{
+    auto c=settings();auto workspace=defaults();
+    workspace.graphs[0].nodes.push_back(defaultNode(NodeKind::SharedMouseDelta,100));
+    migrateLegacySettings(workspace,c,true);
+    const auto& delta=first(workspace,NodeKind::SharedMouseDelta);
+    require(parameter(delta,"action_zone_width")==280&&parameter(delta,"action_zone_height")==260,
+        "Action-zone dimensions were not migrated");
+    require(parameter(delta,"deceleration_radius_px")==95&&std::abs(parameter(delta,"deceleration_curve")-2.1)<1e-6,
+        "Progressive deceleration settings were not migrated");
+    require(parameter(delta,"inner_deadzone_px")==5&&parameter(delta,"outer_deadzone_px")==11,
+        "Hysteresis deadzone settings were not migrated");
+    require(parameter(first(workspace,NodeKind::Inference),"fixed_input_size")==1,
+        "DirectML fixed input size was not enabled");
+    std::string encoded,error;require(serialize(workspace,encoded,error),error.c_str());
+    Workspace loaded;require(deserialize(encoded,loaded,error),error.c_str());
+    c.action_zone_width=300;c.deceleration_curve=1.2f;
+    migrateLegacySettings(loaded,c);
+    const auto& persisted=first(loaded,NodeKind::SharedMouseDelta);
+    require(parameter(persisted,"action_zone_width")==280&&std::abs(parameter(persisted,"deceleration_curve")-2.1)<1e-6,
+        "Serialized controller settings were overwritten after reload");
+    const auto shared=defaultNode(NodeKind::SharedMouseDelta,9001);
+    require(parameter(shared,"action_zone_width")==280&&parameter(shared,"deceleration_radius_px")==85&&
+        parameter(shared,"damping_factor")==0.08,
+        "Shared mouse-delta nodes do not expose the same controller settings");
+}
+void testSeededDefaultsPublish()
+{
+    for(bool tracker:{false,true})
+    {
+        Config c{};c.tracker_enabled=tracker;
+        c.active_game="TEST";c.game_profiles.emplace("TEST",Config::GameProfile{"TEST",1,1,1,false,90});
+        auto workspace=defaults();
+        const auto count=workspace.graphs[0].nodes.size();
+        migrateLegacySettings(workspace,c,true);
+        require(workspace.graphs[0].nodes.size()==count,"Seeding added an unconnected mouse-delta node");
+        Service service;std::string error;
+        if(!service.publish(workspace,error))throw std::runtime_error("Seeded defaults did not publish: "+error);
+    }
 }
 Workspace legacyWorkspace()
 {
@@ -90,7 +162,8 @@ void testLegacyDependencies()
     require(parameter(first(w,NodeKind::Object),"legacy_camera_compensation")==1,"Legacy camera correction lost");
     require(first(w,NodeKind::NormalizeFps).kind==NodeKind::NormalizeFps,"Legacy FPS normalization missing");
     bool centerConnected=false;
-    for(const auto& link:w.graphs[0].links)for(const auto& node:w.graphs[0].nodes)if(node.kind==NodeKind::PointDelta&&link.toNode==node.id&&link.toPort==1)centerConnected=true;
+    for(const auto& link:w.graphs[0].links)for(const auto& node:w.graphs[0].nodes)
+        if(node.kind==NodeKind::Center&&link.fromNode==node.id&&link.toNode==2&&link.toPort==2)centerConnected=true;
     require(centerConnected,"Legacy Mouse Delta lost center dependency");
     std::string error;require(validate(w,error),error.c_str());
 }
@@ -99,11 +172,60 @@ void testFullLegacyGraphAndZeroProfile()
     auto c=settings();c.game_profiles["CUSTOM"].sens=0;
     auto w=legacyWorkspace();
     for(int id=3;id<=static_cast<int>(MaxNodes);++id)w.graphs[0].nodes.push_back({id,NodeKind::Boolean});
+    w.graphs[0].nodes[3].kind=NodeKind::Not;
+    w.graphs[0].links.push_back({3,0,4,0});
     migrateLegacySettings(w,c);
     const auto& delta=first(w,NodeKind::SharedMouseDelta);
     require(parameter(delta,"legacy_center")==1&&parameter(delta,"legacy_fps")==1,"Full legacy graph cannot preserve old dependencies");
     require(parameter(first(w,NodeKind::MouseProfile),"sens")==0,"Zero sensitivity must stay zero, not generate movement");
+    require(textParameter(delta,"name")==textParameter(first(w,NodeKind::MouseProfile),"name"),"Migrated mouse delta cannot find its calibration");
+    require(w.graphs[0].nodes.size()==MaxNodes&&w.graphs[0].nodes[2].kind==NodeKind::Boolean&&
+        w.graphs[0].nodes[3].kind==NodeKind::Not&&w.graphs[0].links[0].fromNode==3&&w.graphs[0].links[0].toNode==4,
+        "Full graph migration replaced a wired node");
     std::string error;require(validate(w,error),error.c_str());
+}
+void testLegacyMovementAndLinkCapacity()
+{
+    auto c=settings();auto w=legacyWorkspace();auto& graph=w.graphs[0];
+    graph.nodes={defaultNode(NodeKind::MouseDelta,1),defaultNode(NodeKind::Number,2),
+        defaultNode(NodeKind::Number,3),defaultNode(NodeKind::MakePoint,4),
+        defaultNode(NodeKind::Number,5),defaultNode(NodeKind::Boolean,6),
+        defaultNode(NodeKind::trackingOutput,7)};
+    graph.nodes[1].value=120;graph.nodes[2].value=80;graph.nodes[4].value=1;graph.nodes[5].value=1;
+    graph.links={{2,0,4,0},{3,0,4,1},{4,0,1,0},{5,0,1,1},{6,0,7,0},{1,0,7,1}};
+    migrateLegacySettings(w,c);
+    Service service;std::string error;
+    if(!service.publish(w,error))throw std::runtime_error("Migrated movement did not publish: "+error);
+    Context context;context.center={20,30};context.captureFps=30;
+    bool called=false;
+    context.mouseDelta=[&](int,Point point,double,Point center,const Node&,Point calibration){
+        called=true;require(point.x==120&&point.y==80&&center.x==20&&center.y==30,"Migration changed the point or subtracted the center twice");
+        require(calibration.x>0&&calibration.y>0,"Migrated mouse delta did not receive its shared profile");
+        return Movement{};
+    };
+    service.evaluate(context);
+    require(called,"Migrated mouse delta did not execute");
+
+    w=legacyWorkspace();auto& full=w.graphs[0];
+    full.nodes.push_back(defaultNode(NodeKind::Number,3));
+    for(int id=4;id<89;++id)full.nodes.push_back(defaultNode(NodeKind::Clamp,id));
+    for(int id=4;id<89;++id)for(int pin=0;pin<3;++pin)full.links.push_back({3,0,id,pin});
+    require(full.links.size()==MaxLinks-1,"Invalid link-capacity fixture");
+    migrateLegacySettings(w,c);
+    const auto& delta=first(w,NodeKind::SharedMouseDelta);
+    require(parameter(delta,"legacy_center")==1&&parameter(delta,"legacy_fps")==1,"Link limit did not retain implicit dependencies");
+    require(w.graphs[0].links.size()==MaxLinks-1,"Link-limit migration altered existing wires");
+    if(!validate(w,error))throw std::runtime_error("Link-limit migration invalid: "+error);
+}
+void testScreenshotMigrationWithHighNodeId()
+{
+    auto c=settings();auto w=NodeTestData::previousStarters();w.sourceVersion=3;
+    w.graphs[3].nodes.push_back(defaultNode(NodeKind::Boolean,1000000));
+    migrateLegacySettings(w,c);
+    std::string error;
+    if(!validate(w,error))throw std::runtime_error("Screenshot migration produced invalid IDs: "+error);
+    int keys=0;for(const auto& node:w.graphs[3].nodes)if(node.kind==NodeKind::KeyHeld&&parameter(node,"virtual_key")>0)++keys;
+    require(keys==2,"Screenshot migration lost a key when the largest node ID was used");
 }
 void testVersionThreeAddsVisionWithoutResettingControls()
 {
@@ -210,6 +332,6 @@ void testLegacyMouseProfilesBecomeDisabledCalibrationNodes()
 }
 int main()
 {
-    try{testLegacyMouseProfilesBecomeDisabledCalibrationNodes();testFreshAndPortable();testTrackingTuningPersistsInTrackerNode();testLegacyDependencies();testFullLegacyGraphAndZeroProfile();testVersionThreeAddsVisionWithoutResettingControls();testExistingGraphsGetExplicitModelsWithoutOverridingInputs();testModelInitializationRespectsBackendAndAmbiguity();testDepthModelsResolveSharedLegacyAndCustomLocations();std::cout<<"Node config migration tests passed\n";return 0;}
+    try{testLegacyMouseProfilesBecomeDisabledCalibrationNodes();testFreshAndPortable();testTrackingTuningPersistsInTrackerNode();testTrackingControllerAndDirectMlDefaultsMigrate();testSeededDefaultsPublish();testLegacyDependencies();testFullLegacyGraphAndZeroProfile();testLegacyMovementAndLinkCapacity();testScreenshotMigrationWithHighNodeId();testVersionThreeAddsVisionWithoutResettingControls();testExistingGraphsGetExplicitModelsWithoutOverridingInputs();testModelInitializationRespectsBackendAndAmbiguity();testDepthModelsResolveSharedLegacyAndCustomLocations();std::cout<<"Node config migration tests passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

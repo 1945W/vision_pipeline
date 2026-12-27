@@ -1,6 +1,8 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <mutex>
 
 class Config;
@@ -21,3 +23,14 @@ extern std::atomic<bool> zooming;
 extern std::atomic<bool> input_method_changed;
 extern std::atomic<int> activeConfigProfile;
 extern std::atomic<bool> overlayWantTextInput;
+
+extern std::atomic<double> g_endToEndLatencyMs;
+extern std::atomic<double> g_deviceWriteMs;
+extern std::atomic<double> g_deviceWriteEmaMs;
+extern std::atomic<double> g_deviceDispatchMs;
+extern std::atomic<std::int64_t> g_latencySampleTimestampMs;
+extern std::atomic<std::size_t> g_mouseQueueDepth;
+extern std::atomic<std::uint64_t> g_mouseQueueDropped;
+extern std::atomic<std::uint64_t> g_previewFramesReplaced;
+extern std::atomic<std::uint64_t> g_dmlPendingFramesReplaced;
+extern std::atomic<std::uint64_t> g_esp32QueueDropped;

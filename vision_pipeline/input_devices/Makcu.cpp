@@ -52,7 +52,8 @@ makcu::MouseButton buttonEnum(int button)
 }
 }
 
-MakcuConnection::MakcuConnection(const std::string& port, unsigned int baud_rate, FirmwareMode mode)
+MakcuConnection::MakcuConnection(const std::string& port, unsigned int baud_rate,
+    FirmwareMode mode, bool verboseLogging)
     : left_active(false)
     , right_active(false)
     , middle_active(false)
@@ -65,6 +66,7 @@ MakcuConnection::MakcuConnection(const std::string& port, unsigned int baud_rate
     , has_sent_move_(false)
     , last_move_succeeded_(false)
     , firmware_mode_(mode)
+    , verbose_logging_(verboseLogging)
     , mediusDev(nullptr)
 {
     std::string selectedPort = isAutomaticPort(port) ? "" : port;
@@ -116,58 +118,23 @@ MakcuConnection::MakcuConnection(const std::string& port, unsigned int baud_rate
             else
                 std::cerr << " (no error detail from Medius library)";
             std::cerr << std::endl;
+            last_error_ = "MAKCU Medius connection failed";
+            reconnect_thread_ = std::thread(&MakcuConnection::reconnectLoop, this);
             return;
         }
 
         std::cout << "[Makcu] Connected via Medius device: " << (selectedPort.empty() ? "auto" : selectedPort) << std::endl;
+        reconnect_thread_ = std::thread(&MakcuConnection::reconnectLoop, this);
         return;
     }
 
     device_ = std::make_unique<makcu::Device>();
     if (selectedPort.rfind("\\\\.\\", 0) == 0)
         selectedPort.erase(0, 4);
-
-    std::cout << "[Makcu] Standard: connecting to "
-              << (selectedPort.empty() ? "auto" : selectedPort)
-              << " (port open, initial baud switch and device validation)." << std::endl;
-    if (!device_->connect(selectedPort))
-    {
-        std::cerr << "[Makcu] Unable to connect to MAKCU device: the Standard library "
-                     "did not report which connection step failed (port discovery/open, "
-                     "initial baud switch, device validation or monitoring)." << std::endl;
-        return;
-    }
-
-    uint32_t actualBaud = baud_rate > 0 ? baud_rate : 4000000;
-    if (actualBaud != 4000000)
-    {
-        std::cout << "[Makcu] Standard: setting and validating requested baudrate "
-                  << actualBaud << "." << std::endl;
-        if (!device_->setBaudRate(actualBaud))
-        {
-            std::cerr << "[Makcu] Standard: baudrate change or communication validation failed; "
-                         "the library does not expose further details." << std::endl;
-            device_->disconnect();
-            return;
-        }
-    }
-
-    device_->setMouseButtonCallback([this](makcu::MouseButton btn, bool pressed) {
-        setButtonState(static_cast<uint8_t>(btn), pressed);
-    });
-
-    device_->enableButtonMonitoring(true);
-
-    is_open_ = true;
-
-    auto info = device_->getDeviceInfo();
-    if (!info.port.empty())
-    {
-        serial_port_ = info.port;
-    }
-
-    std::cout << "[Makcu] Connected via makcu::Device: " << serial_port_
-              << " (requested baudrate " << actualBaud << ")" << std::endl;
+    configured_baud_rate_ = baud_rate > 0 ? baud_rate : 4000000;
+    if (!connectStandard(selectedPort))
+        std::cerr << "[Makcu] Unable to connect to MAKCU device; background COM1-COM16 recovery is active." << std::endl;
+    reconnect_thread_ = std::thread(&MakcuConnection::reconnectLoop, this);
 }
 
 MakcuConnection::MakcuConnection(const std::string& port, unsigned int baud_rate, bool isMedius)
@@ -175,13 +142,20 @@ MakcuConnection::MakcuConnection(const std::string& port, unsigned int baud_rate
 {
 }
 
-MakcuConnection::MakcuConnection(const std::string& port, unsigned int baud_rate, const std::string& firmwareStr)
-    : MakcuConnection(port, baud_rate, firmwareModeFromConfig(port, baud_rate, firmwareStr))
+MakcuConnection::MakcuConnection(const std::string& port, unsigned int baud_rate,
+    const std::string& firmwareStr, bool verboseLogging)
+    : MakcuConnection(port, baud_rate, firmwareModeFromConfig(port, baud_rate, firmwareStr),
+        verboseLogging)
 {
 }
 
 MakcuConnection::~MakcuConnection()
 {
+    stop_reconnect_.store(true, std::memory_order_release);
+    if (reconnect_thread_.joinable())
+        reconnect_thread_.join();
+
+    std::lock_guard<std::mutex> deviceLock(device_mutex_);
     is_open_ = false;
     if (mediusDev)
     {
@@ -195,8 +169,103 @@ MakcuConnection::~MakcuConnection()
     }
 }
 
+bool MakcuConnection::connectStandard(const std::string& port)
+{
+    if (!device_ || !device_->connect(port))
+        return false;
+
+    if (configured_baud_rate_ != 4000000 &&
+        !device_->setBaudRate(configured_baud_rate_))
+    {
+        device_->disconnect();
+        return false;
+    }
+
+    device_->setMouseButtonCallback([this](makcu::MouseButton btn, bool pressed) {
+        setButtonState(static_cast<uint8_t>(btn), pressed);
+    });
+    device_->enableButtonMonitoring(true);
+    const auto info = device_->getDeviceInfo();
+    if (!info.port.empty())
+        serial_port_ = info.port;
+    is_open_ = true;
+    if (has_connected_)
+        ++reconnect_count_;
+    has_connected_ = true;
+    last_error_.clear();
+    std::cout << "[Makcu] Connected via makcu::Device: " << serial_port_
+              << " (requested baudrate " << configured_baud_rate_ << ")" << std::endl;
+    return true;
+}
+
+void MakcuConnection::reconnectLoop()
+{
+    while (!stop_reconnect_.load(std::memory_order_acquire))
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(750));
+        if (stop_reconnect_.load(std::memory_order_acquire))
+            return;
+
+        std::lock_guard<std::mutex> deviceLock(device_mutex_);
+        if (firmware_mode_ == FirmwareMode::Standard)
+        {
+            if (device_ && device_->isConnected())
+            {
+                is_open_ = true;
+                last_error_.clear();
+                continue;
+            }
+
+            is_open_ = false;
+            last_error_ = "MAKCU disconnected; reconnecting";
+            if (device_)
+                device_->disconnect();
+            for (int port = 1; port <= 16; ++port)
+            {
+                if (connectStandard("COM" + std::to_string(port)))
+                    break;
+            }
+            if (!is_open_)
+                last_error_ = "MAKCU reconnect failed";
+            continue;
+        }
+
+        if (mediusDev)
+        {
+            if (is_open_)
+            {
+                MediusDeviceInfo info{};
+                if (medius_device_device_info(mediusDev, &info) == MEDIUS_STATUS_OK)
+                    continue;
+            }
+            is_open_ = false;
+            last_error_ = "MAKCU Medius disconnected; reconnecting";
+            medius_device_free(mediusDev);
+            mediusDev = nullptr;
+        }
+        for (int port = 1; port <= 16 && !is_open_; ++port)
+        {
+            const std::string path = std::string("\\\\.\\") + "COM" + std::to_string(port);
+            MediusDevice* candidate = nullptr;
+            if (medius_device_open(path.c_str(), &candidate) == MEDIUS_STATUS_OK && candidate)
+            {
+                mediusDev = candidate;
+                serial_port_ = "COM" + std::to_string(port);
+                is_open_ = true;
+                if (has_connected_)
+                    ++reconnect_count_;
+                has_connected_ = true;
+                last_error_.clear();
+            }
+        }
+        if (!is_open_)
+            last_error_ = "MAKCU Medius reconnect failed";
+    }
+}
+
 bool MakcuConnection::isOpen() const
 {
+    std::lock_guard<std::mutex> deviceLock(device_mutex_);
     if (firmware_mode_ == FirmwareMode::Medius)
     {
         return is_open_ && (mediusDev != nullptr);
@@ -204,13 +273,28 @@ bool MakcuConnection::isOpen() const
     return is_open_ && device_ && device_->isConnected();
 }
 
+std::string MakcuConnection::lastError() const
+{
+    std::lock_guard<std::mutex> deviceLock(device_mutex_);
+    return last_error_;
+}
+
 bool MakcuConnection::sendCommand(const std::string& command)
 {
     if (firmware_mode_ == FirmwareMode::Medius)
         return false;
 
+    std::lock_guard<std::mutex> deviceLock(device_mutex_);
     std::lock_guard<std::mutex> lock(write_mutex_);
-    return sendCommandLocked(command);
+    const bool sent = sendCommandLocked(command);
+    if (!sent)
+    {
+        ++write_failure_count_;
+        last_error_ = "MAKCU command write failed";
+    }
+    else
+        last_error_.clear();
+    return sent;
 }
 
 bool MakcuConnection::sendCommandLocked(const std::string& command)
@@ -226,6 +310,7 @@ bool MakcuConnection::sendCommandLocked(const std::string& command)
 
 void MakcuConnection::move(int x, int y)
 {
+    std::lock_guard<std::mutex> deviceLock(device_mutex_);
     if (!is_open_ || (x == 0 && y == 0))
         return;
 
@@ -243,6 +328,14 @@ void MakcuConnection::move(int x, int y)
         has_sent_move_ = true;
         last_move_succeeded_ = sent;
         if (!sent)
+        {
+            ++write_failure_count_;
+            last_error_ = "MAKCU Medius move failed";
+            is_open_ = false;
+        }
+        else
+            last_error_.clear();
+        if (!sent)
             return;
 
         static std::mutex logMutex;
@@ -252,7 +345,8 @@ void MakcuConnection::move(int x, int y)
         std::lock_guard<std::mutex> lock(logMutex);
         if (!hasLoggedMove || now - lastMoveLog >= std::chrono::seconds(1))
         {
-            std::cout << "[Makcu] Sent move command via Medius: move(" << x << "," << y << ")" << std::endl;
+            if (verbose_logging_)
+                std::cout << "[Makcu] Sent move command via Medius: move(" << x << "," << y << ")" << std::endl;
             lastMoveLog = now;
             hasLoggedMove = true;
         }
@@ -266,6 +360,15 @@ void MakcuConnection::move(int x, int y)
     has_sent_move_ = true;
     last_move_succeeded_ = sent;
     if (!sent)
+    {
+        ++write_failure_count_;
+        last_error_ = "MAKCU move failed";
+        if (!device_->isConnected())
+            is_open_ = false;
+    }
+    else
+        last_error_.clear();
+    if (!sent)
         return;
 
     static std::mutex logMutex;
@@ -275,8 +378,9 @@ void MakcuConnection::move(int x, int y)
     std::lock_guard<std::mutex> lock(logMutex);
     if (!hasLoggedMove || now - lastMoveLog >= std::chrono::seconds(1))
     {
-        std::cout << "[Makcu] Sent move command via makcu::Device to " << serial_port_
-                  << ": move(" << x << "," << y << ")" << std::endl;
+        if (verbose_logging_)
+            std::cout << "[Makcu] Sent move command via makcu::Device to " << serial_port_
+                      << ": move(" << x << "," << y << ")" << std::endl;
         lastMoveLog = now;
         hasLoggedMove = true;
     }
@@ -284,6 +388,7 @@ void MakcuConnection::move(int x, int y)
 
 void MakcuConnection::click(int button)
 {
+    std::lock_guard<std::mutex> deviceLock(device_mutex_);
     if (!is_open_)
         return;
 
@@ -307,6 +412,7 @@ void MakcuConnection::click(int button)
 
 void MakcuConnection::press(int button)
 {
+    std::lock_guard<std::mutex> deviceLock(device_mutex_);
     if (!is_open_)
         return;
 
@@ -327,6 +433,7 @@ void MakcuConnection::press(int button)
 
 void MakcuConnection::release(int button)
 {
+    std::lock_guard<std::mutex> deviceLock(device_mutex_);
     if (!is_open_)
         return;
 

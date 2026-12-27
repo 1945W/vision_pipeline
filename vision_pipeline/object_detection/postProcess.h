@@ -33,6 +33,17 @@ std::vector<Detection> postProcessYolo(
 #endif
 
 #ifndef USE_CUDA
+void postProcessYoloDMLInto(
+    const float* output,
+    const std::vector<int64_t>& shape,
+    int numClasses,
+    float confThreshold,
+    float nmsThreshold,
+    int maxDetections,
+    std::vector<Detection>& detections,
+    std::chrono::duration<double, std::milli>* nmsTime = nullptr
+);
+
 std::vector<Detection> postProcessYoloDML(
     const float* output,
     const std::vector<int64_t>& shape,

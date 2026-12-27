@@ -26,6 +26,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "release_package" | Out-Null
           Copy-Item "$output/ai.exe" "release_package/"
           Get-ChildItem "$output/*.dll" -File | Copy-Item -Destination "release_package/" -Force
+          Copy-Item "$output/firmware" "release_package/firmware" -Recurse
           Copy-Item "vision_pipeline/depth_models" "release_package/depth_models" -Recurse
           New-Item -ItemType Directory -Force -Path "release_package/models" | Out-Null
       - name: Smoke test packaged executable

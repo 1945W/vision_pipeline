@@ -52,6 +52,7 @@ public:
     cv::Mat GetNextFrameCpu() override;
     bool isInitialized() const { return initialized_; }
     HRESULT initializationResult() const { return initializationResult_; }
+    HRESULT lastError() const { return lastError_; }
     const std::string& monitorDevice() const { return monitorDevice_; }
 #ifdef USE_CUDA
     bool GetNextFrameGpu(
@@ -84,6 +85,7 @@ private:
     int regionHeight = 0;
     bool initialized_ = false;
     HRESULT initializationResult_ = E_FAIL;
+    HRESULT lastError_ = E_FAIL;
     std::string monitorDevice_;
 
     bool createStagingTextureCPU();
