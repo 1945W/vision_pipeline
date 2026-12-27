@@ -294,6 +294,7 @@ set(vision_pipeline_SOURCES
     "${SRC_DIR}/capture/winrt_capture.cpp"
     "${SRC_DIR}/config/config.cpp"
     "${SRC_DIR}/object_detection/detection_buffer.cpp"
+    "${SRC_DIR}/object_detection/inference_hotpath.cpp"
     "${SRC_DIR}/object_detection/postProcess.cpp"
     "${SRC_DIR}/imgui/imgui.cpp"
     "${SRC_DIR}/imgui/imgui_draw.cpp"
