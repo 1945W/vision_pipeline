@@ -1039,9 +1039,8 @@ void smartKalmanNisAdaptsOnManeuverAndMatchesNominal()
     settings.adaptive_nis_enabled = true;
     const double dt = 0.1;
 
-    // The second observation exercises the shared 2D NIS; its velocity
-    // covariance growth affects the gain of the third observation.
-    for (double hint : { 0.0, 1.0 })
+    // Each axis adapts independently, affecting its next observation's gain.
+    for (double hint : { 0.0, 1.0, 100.0 })
     for (double gain : { 0.0, 0.35, 1000.0 })
     for (double alpha : { 0.0, 0.25, 1.0 })
     {
@@ -1059,21 +1058,25 @@ void smartKalmanNisAdaptsOnManeuverAndMatchesNominal()
         const double a = r + dt * dt * qv + settings.process_noise_position * dt;
         const double b = dt * qv;
         const double s = a + r;
-        const double nis = (1.0 + 80.0 * 80.0) / s;
-        const double ema = (1.0 - alpha) * 2.0 + alpha * nis;
-        const double threshold = 2.5 / (1.0 + 0.5 * hint);
-        const double multiplier = std::clamp(1.0 + gain * std::max(0.0, ema - threshold), 1.0, 50000.0 / qv);
-        const double p00 = (1.0 - a / s) * a;
-        const double p01 = (1.0 - a / s) * b;
-        const double p10 = b - b / s * a;
-        const double p11 = qv + qv * multiplier * dt - b / s * b;
-        const double nextP00 = p00 + dt * (p01 + p10 + dt * p11) + settings.process_noise_position * dt;
-        const double nextGain = nextP00 / (nextP00 + r);
-        const double predictedX = a / s + b / s * dt;
-        const double predictedY = 80.0 * predictedX;
-        require(std::abs(actual.estimate_x - (predictedX + nextGain * (3.0 - predictedX))) < 1e-10 &&
-            std::abs(actual.estimate_y - (predictedY + nextGain * (70.0 - predictedY))) < 1e-10,
-            "Adaptive Kalman must use shared 2D NIS, EMA, smoothing threshold, and capped velocity noise");
+        const auto expected = [&](double observation, double next) {
+            const double nis = observation * observation / s;
+            const double clampedAlpha = std::clamp(alpha, 0.05, 1.0);
+            const double ema = (1.0 - clampedAlpha) + clampedAlpha * nis;
+            const double threshold = 1.35 / (1.0 + 0.5 * std::clamp(hint, 0.0, 20.0));
+            const double multiplier = std::clamp(1.0 + std::clamp(gain, 0.0, 2.0) *
+                std::max(0.0, ema - threshold), 1.0, 50000.0 / qv);
+            const double p00 = (1.0 - a / s) * a;
+            const double p01 = (1.0 - a / s) * b;
+            const double p10 = b - b / s * a;
+            const double p11 = qv + qv * multiplier * dt - b / s * b;
+            const double nextP00 = p00 + dt * (p01 + p10 + dt * p11) + settings.process_noise_position * dt;
+            const double nextGain = nextP00 / (nextP00 + r);
+            const double predicted = observation * (a / s + b / s * dt);
+            return predicted + nextGain * (next - predicted);
+        };
+        require(std::abs(actual.estimate_x - expected(1.0, 3.0)) < 1e-10 &&
+            std::abs(actual.estimate_y - expected(80.0, 70.0)) < 1e-10,
+            "Adaptive Kalman must use per-axis NIS, EMA, smoothing threshold, and capped velocity noise");
     }
 
     // Below threshold, adaptive and legacy paths must remain nominal.
@@ -1255,6 +1258,60 @@ void predictionNodesKeepIndependentState()
         std::abs(actual.first-projection.predicted_x)<0.000001 &&
         std::abs(unprojected.first-projection.estimate_x)<0.000001,
         "Configured lookahead must project motion when the optional prediction lead is zero");
+}
+
+void smartKalmanPerAxisNisAdaptsIndependently()
+{
+    tracking::trackingKalmanSettings legacySettings;
+    legacySettings.warmup_frames = 0;
+    legacySettings.velocity_damping = 0.0;
+
+    tracking::trackingKalmanSettings adaptiveSettings = legacySettings;
+    adaptiveSettings.adaptive_nis_enabled = true;
+    adaptiveSettings.adaptive_nis_gain = 2.0;
+    adaptiveSettings.adaptive_nis_ema_alpha = 1.0;
+
+    tracking::trackingKalman2D legacy;
+    tracking::trackingKalman2D adaptive;
+    legacy.setSettings(legacySettings);
+    adaptive.setSettings(adaptiveSettings);
+    legacy.update(0.0, 0.0, 0.016, 0.0);
+    adaptive.update(0.0, 0.0, 0.016, 0.0);
+
+    bool xAdapted = false;
+    for (int frame = 1; frame <= 20; ++frame)
+    {
+        const double x = frame <= 10 ? frame * 15.0 : (20 - frame) * 15.0;
+        const auto legacyTelemetry = legacy.update(x, 0.0, 0.016, 0.0);
+        const auto adaptiveTelemetry = adaptive.update(x, 0.0, 0.016, 0.0);
+        require(adaptiveTelemetry.estimate_y == legacyTelemetry.estimate_y &&
+            adaptiveTelemetry.velocity_y == legacyTelemetry.velocity_y,
+            "X-axis maneuver detection must not adapt the Y-axis filter");
+        xAdapted = xAdapted ||
+            std::abs(adaptiveTelemetry.estimate_x - legacyTelemetry.estimate_x) > 1e-6 ||
+            std::abs(adaptiveTelemetry.velocity_x - legacyTelemetry.velocity_x) > 1e-6;
+    }
+    require(xAdapted, "Adaptive NIS must increase process noise for an active X-axis maneuver");
+
+    adaptive.reset();
+    tracking::trackingKalman2D freshAdaptive;
+    freshAdaptive.setSettings(adaptiveSettings);
+    adaptive.update(5.0, 0.0, 0.016, 0.0);
+    freshAdaptive.update(5.0, 0.0, 0.016, 0.0);
+    const auto afterReset = adaptive.update(35.0, 0.0, 0.016, 0.0);
+    const auto fresh = freshAdaptive.update(35.0, 0.0, 0.016, 0.0);
+    require(afterReset.estimate_x == fresh.estimate_x &&
+        afterReset.velocity_x == fresh.velocity_x,
+        "Reset must restore the adaptive NIS EMA to its initial value");
+
+    adaptiveSettings.adaptive_nis_gain = 3.0;
+    adaptiveSettings.adaptive_nis_ema_alpha = 0.0;
+    adaptiveSettings.tracker_smoothing_hint = 21.0;
+    adaptive.setSettings(adaptiveSettings);
+    require(adaptive.settings().adaptive_nis_gain == 2.0 &&
+        adaptive.settings().adaptive_nis_ema_alpha == 0.05 &&
+        adaptive.settings().tracker_smoothing_hint == 20.0,
+        "Adaptive NIS tuning settings must be clamped to their supported ranges");
 }
 
 void nodeProfilesIgnoreGlobalTuning()
@@ -1468,6 +1525,23 @@ void trackingControllerGatesAndDecelerates()
     require(!mouse->graphMouseDelta(171,160,1,center,node).steps.empty(),
         "Deadzone lock was not released beyond the outer threshold");
 }
+void smartDynamicDeadzonePreservesHysteresis()
+{
+    auto mouse=makeMouse(nullptr);
+    auto node=NodeGraph::defaultNode(NodeGraph::NodeKind::MouseDelta,1);
+    node.parameters["inner_deadzone_px"]=5;node.parameters["outer_deadzone_px"]=10;
+    const NodeGraph::Point center{160,160}, calibration{1,1};
+    require(mouse->graphMouseDelta(164,160,1,center,node,1,calibration).steps.empty(),
+        "Stationary target did not lock");
+    require(mouse->graphMouseDelta(164,160,1,center,node,1,calibration).steps.empty(),
+        "Stationary target escaped hysteresis");
+    require(!mouse->graphMouseDelta(164,160,1,center,node,1,calibration,0.35).steps.empty(),
+        "Moving target did not escape the scaled outer deadzone");
+    require(mouse->graphMouseDelta(161,160,1,center,node,1,calibration,0.35).steps.empty(),
+        "Scaled inner deadzone did not lock");
+    require(mouse->graphMouseDelta(162,160,1,center,node,1,calibration,0.35).steps.empty(),
+        "Scaled hysteresis did not remain locked");
+}
 void applicationReloadPreservesGraphSettings()
 {
     resetFixture();Config current=config;current.capture_method="duplication_api";current.ai_model="graph.onnx";current.capture_fps=91;current.arduino_port="COM4";
@@ -1632,6 +1706,7 @@ int main()
         { "tracker confidence hysteresis", trackerConfidenceHysteresisRetainsOnlyTheLockedTrack },
         { "tracking smoothing and deadzone", trackingSmoothingAndDeadzoneApplyToSelectedPoints },
         { "action zone and progressive deceleration", trackingControllerGatesAndDecelerates },
+        { "smart dynamic deadzone hysteresis", smartDynamicDeadzonePreservesHysteresis },
         { "application reload preserves graph settings", applicationReloadPreservesGraphSettings },
         { "physical key nodes reject synthetic feedback", physicalKeyNodesRejectInjectedMouseButtons },
         { "idle stop and device lifetime", idleStopAndDeviceLifetime },
@@ -1643,6 +1718,7 @@ int main()
         { "split mouse conversion preserves precision", splitMouseConversionMatchesCombined },
         { "X/Y ratio scales vertical movement", xyRatioScalesOnlyVerticalMovement },
         { "configuration profiles persist independently", configProfilesPersistIndependently },
+        { "smart config persistence", smartConfigPersistence },
         { "ESP32 configuration persists and restores", esp32SettingsPersistAndRestore },
         { "configuration backup and restore", configBackupAndRestore },
         { "smart control configuration persists", configSmartControlPersists },
@@ -1675,6 +1751,7 @@ int main()
         ,{ "smart Kalman NIS adapts on maneuver and matches nominal", smartKalmanNisAdaptsOnManeuverAndMatchesNominal }
         ,{ "smart control toggle preserves legacy behavior", smartControlModeTogglePreservesLegacyBehavior }
         ,{ "modular prediction preserves original filter", modularPredictionMatchesOriginalFilter }
+        ,{ "adaptive Kalman NIS adapts per axis", smartKalmanPerAxisNisAdaptsIndependently }
         ,{ "node profiles ignore global tuning", nodeProfilesIgnoreGlobalTuning }
         ,{ "queue cancel keeps other wind state", cancelingtrackingQueueKeepsOtherWindState }
         ,{ "Trigger prediction survives inactive tracking", predictionInTriggerBranchSurvivesInactivetracking }

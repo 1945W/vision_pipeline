@@ -24,7 +24,7 @@ struct Esp32Settings
     int activationButton = 1;
     bool autoReconnect = true;
     bool smartControlMode = false;
-    bool smartEsp32InverseCurve = true;
+    bool smartEsp32InverseEnabled = true;
 };
 
 struct Esp32Telemetry

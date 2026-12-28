@@ -210,11 +210,11 @@ bool Config::loadConfigInternal(const std::string& filename, bool strict)
         maxSpeedMultiplier = 0.5f;
 
         smart_control_mode = false;
-        smart_actuator_delay_ms = 22.0f;
-        smart_velocity_feedforward = 0.85f;
-        smart_error_damping = 0.15f;
-        smart_kalman_nis_gain = 0.35f;
-        smart_esp32_inverse_curve = true;
+        smart_profile_mode = 0;
+        smart_pd_ff_enabled = smart_ego_motion_enabled = smart_auto_delay_enabled = true;
+        smart_adaptive_kalman_enabled = smart_dynamic_deadzone_enabled = smart_esp32_inverse_enabled = true;
+        smart_profile_makcu = SmartDeviceProfile{};
+        smart_profile_esp32 = SmartDeviceProfile{26.0f, 0.95f, 0.60f, 0.20f, 0.45f, 0.45f};
 
         predictionInterval = 0.01f;
         prediction_futurePositions = 20;
@@ -613,15 +613,37 @@ bool Config::loadConfigInternal(const std::string& filename, bool strict)
     maxSpeedMultiplier = (float)get_double("maxSpeedMultiplier", 0.5);
 
     smart_control_mode = get_bool("smart_control_mode", false);
-    smart_actuator_delay_ms = (float)get_double("smart_actuator_delay_ms", 22.0);
-    smart_velocity_feedforward = (float)get_double("smart_velocity_feedforward", 0.85);
-    smart_error_damping = (float)get_double("smart_error_damping", 0.15);
-    smart_kalman_nis_gain = (float)get_double("smart_kalman_nis_gain", 0.35);
-    smart_esp32_inverse_curve = get_bool("smart_esp32_inverse_curve", true);
-    smart_actuator_delay_ms = std::clamp(std::isfinite(smart_actuator_delay_ms) ? smart_actuator_delay_ms : 22.0f, 0.0f, 150.0f);
-    smart_velocity_feedforward = std::clamp(std::isfinite(smart_velocity_feedforward) ? smart_velocity_feedforward : 0.85f, 0.0f, 2.0f);
-    smart_error_damping = std::clamp(std::isfinite(smart_error_damping) ? smart_error_damping : 0.15f, 0.0f, 1.0f);
-    smart_kalman_nis_gain = std::clamp(std::isfinite(smart_kalman_nis_gain) ? smart_kalman_nis_gain : 0.35f, 0.0f, 2.0f);
+    smart_profile_mode = std::clamp(get_long("smart_profile_mode", 0), 0, 2);
+    smart_pd_ff_enabled = get_bool("smart_pd_ff_enabled", true);
+    smart_ego_motion_enabled = get_bool("smart_ego_motion_enabled", true);
+    smart_auto_delay_enabled = get_bool("smart_auto_delay_enabled", true);
+    smart_adaptive_kalman_enabled = get_bool("smart_adaptive_kalman_enabled", true);
+    smart_dynamic_deadzone_enabled = get_bool("smart_dynamic_deadzone_enabled", true);
+    smart_esp32_inverse_enabled = ini.GetValue("", "smart_esp32_inverse_enabled", nullptr)
+        ? get_bool("smart_esp32_inverse_enabled", true)
+        : get_bool("smart_esp32_inverse_curve", true);
+    const auto loadSmartProfile = [&](const char* prefix, const SmartDeviceProfile& defaults) {
+        SmartDeviceProfile profile;
+        const auto read = [&](const char* name, float fallback, double min, double max, bool legacy, float legacyFallback) {
+            const auto key = std::string(prefix) + name;
+            const auto legacyKey = std::string("smart_") + name;
+            const bool useLegacy = legacy && !ini.GetValue("", key.c_str(), nullptr) &&
+                ini.GetValue("", legacyKey.c_str(), nullptr);
+            const double selectedFallback = useLegacy ? legacyFallback : fallback;
+            const double value = get_double(useLegacy ? legacyKey.c_str() : key.c_str(), selectedFallback);
+            return static_cast<float>(std::clamp(std::isfinite(value) ? value : selectedFallback, min, max));
+        };
+        profile.actuator_delay_ms = read("actuator_delay_ms", defaults.actuator_delay_ms, 0.0, 150.0, true, 22.0f);
+        profile.velocity_feedforward = read("velocity_feedforward", defaults.velocity_feedforward, 0.0, 2.0, true, 0.85f);
+        profile.vertical_ff_scale = read("vertical_ff_scale", defaults.vertical_ff_scale, 0.0, 1.5, false, 0.0f);
+        profile.error_damping = read("error_damping", defaults.error_damping, 0.0, 1.0, true, 0.15f);
+        profile.kalman_nis_gain = read("kalman_nis_gain", defaults.kalman_nis_gain, 0.0, 2.0, true, 0.35f);
+        profile.moving_deadzone_scale = read("moving_deadzone_scale", defaults.moving_deadzone_scale, 0.1, 1.0, false, 0.0f);
+        return profile;
+    };
+    smart_profile_makcu = loadSmartProfile("smart_profile_makcu_", SmartDeviceProfile{});
+    smart_profile_esp32 = loadSmartProfile("smart_profile_esp32_",
+        SmartDeviceProfile{26.0f, 0.95f, 0.60f, 0.20f, 0.45f, 0.45f});
 
     predictionInterval = (float)get_double("predictionInterval", 0.01);
     prediction_futurePositions = get_long("prediction_futurePositions", 20);
@@ -944,6 +966,35 @@ bool Config::saveConfig(const std::string& filename)
         << "prediction_lead = " << std::clamp(prediction_lead, 0, 100) << "\n"
         << "sticky_lock = " << std::clamp(sticky_lock, 0, 100) << "\n\n";
 
+    // Smart control settings are global rather than graph-owned.
+    file << "# Smart control\n"
+        << "smart_control_mode = " << (smart_control_mode ? "true" : "false") << "\n"
+        << "smart_profile_mode = " << std::clamp(smart_profile_mode, 0, 2) << "\n"
+        << "smart_pd_ff_enabled = " << (smart_pd_ff_enabled ? "true" : "false") << "\n"
+        << "smart_ego_motion_enabled = " << (smart_ego_motion_enabled ? "true" : "false") << "\n"
+        << "smart_auto_delay_enabled = " << (smart_auto_delay_enabled ? "true" : "false") << "\n"
+        << "smart_adaptive_kalman_enabled = " << (smart_adaptive_kalman_enabled ? "true" : "false") << "\n"
+        << "smart_dynamic_deadzone_enabled = " << (smart_dynamic_deadzone_enabled ? "true" : "false") << "\n"
+        << "smart_esp32_inverse_enabled = " << (smart_esp32_inverse_enabled ? "true" : "false") << "\n";
+    const auto writeSmartProfile = [&](const char* prefix, const SmartDeviceProfile& profile,
+        const SmartDeviceProfile& defaults) {
+        const auto write = [&](const char* name, float value, float fallback, float min, float max) {
+            file << prefix << name << " = "
+                << std::clamp(std::isfinite(value) ? value : fallback, min, max) << "\n";
+        };
+        write("actuator_delay_ms", profile.actuator_delay_ms, defaults.actuator_delay_ms, 0.0f, 150.0f);
+        write("velocity_feedforward", profile.velocity_feedforward, defaults.velocity_feedforward, 0.0f, 2.0f);
+        write("vertical_ff_scale", profile.vertical_ff_scale, defaults.vertical_ff_scale, 0.0f, 1.5f);
+        write("error_damping", profile.error_damping, defaults.error_damping, 0.0f, 1.0f);
+        write("kalman_nis_gain", profile.kalman_nis_gain, defaults.kalman_nis_gain, 0.0f, 2.0f);
+        write("moving_deadzone_scale", profile.moving_deadzone_scale, defaults.moving_deadzone_scale, 0.1f, 1.0f);
+    };
+    file << std::defaultfloat << std::setprecision(std::numeric_limits<float>::max_digits10);
+    writeSmartProfile("smart_profile_makcu_", smart_profile_makcu, SmartDeviceProfile{});
+    writeSmartProfile("smart_profile_esp32_", smart_profile_esp32,
+        SmartDeviceProfile{26.0f, 0.95f, 0.60f, 0.20f, 0.45f, 0.45f});
+    file << "\n" << std::fixed << std::setprecision(2);
+
     // Mouse
     file << "# Mouse move\n"
         << "fovX = " << fovX << "\n"
@@ -951,15 +1002,6 @@ bool Config::saveConfig(const std::string& filename)
         << "minSpeedMultiplier = " << minSpeedMultiplier << "\n"
         << "maxSpeedMultiplier = " << maxSpeedMultiplier << "\n"
 
-        << "smart_control_mode = " << (smart_control_mode ? "true" : "false") << "\n"
-        << std::fixed << std::setprecision(std::numeric_limits<float>::max_digits10)
-        << "smart_actuator_delay_ms = " << std::clamp(std::isfinite(smart_actuator_delay_ms) ? smart_actuator_delay_ms : 22.0f, 0.0f, 150.0f) << "\n"
-        << "smart_velocity_feedforward = " << std::clamp(std::isfinite(smart_velocity_feedforward) ? smart_velocity_feedforward : 0.85f, 0.0f, 2.0f) << "\n"
-        << "smart_error_damping = " << std::clamp(std::isfinite(smart_error_damping) ? smart_error_damping : 0.15f, 0.0f, 1.0f) << "\n"
-        << "smart_kalman_nis_gain = " << std::clamp(std::isfinite(smart_kalman_nis_gain) ? smart_kalman_nis_gain : 0.35f, 0.0f, 2.0f) << "\n"
-        << "smart_esp32_inverse_curve = " << (smart_esp32_inverse_curve ? "true" : "false") << "\n"
-
-        << std::fixed << std::setprecision(2)
         << "predictionInterval = " << predictionInterval << "\n"
         << "prediction_futurePositions = " << prediction_futurePositions << "\n"
         << "draw_futurePositions = " << (draw_futurePositions ? "true" : "false") << "\n"
@@ -1398,6 +1440,7 @@ bool Config::sameInputDeviceSettings(const Config& other) const
     SAME(esp32_com_port);SAME(esp32_baud_rate);SAME(esp32_mouse_mode);SAME(esp32_stick_deadzone);SAME(esp32_stick_gain);
     SAME(esp32_ema_smoothing);SAME(esp32_response_curve);SAME(esp32_min_output_boost);SAME(esp32_max_step_clamp);
     SAME(esp32_rapid_fire);SAME(esp32_burst_ms);SAME(esp32_activation_button);SAME(esp32_auto_reconnect);
+    SAME(smart_control_mode);SAME(smart_esp32_inverse_enabled);
     SAME(rp2350_baudrate);SAME(rp2350_port);SAME(rp2350_16_bit_mouse);SAME(rp2350_enable_keys);
     SAME(teensy_hid_serial);SAME(teensy_hid_vid_filter);SAME(teensy_hid_pid_filter);SAME(teensy_hid_usage_page);SAME(teensy_hid_usage_id);
     SAME(teensy_hid_open_index);SAME(teensy_hid_packet_timeout_ms);SAME(teensy_hid_reconnect_interval_ms);
@@ -1424,6 +1467,9 @@ bool Config::reloadApplicationSettings(const std::string& filename)
     COPY(button_Objecting);COPY(button_Trigger);COPY(button_zoom);COPY(button_exit);COPY(button_pause);COPY(button_reload_config);COPY(button_open_overlay);COPY(enable_arrows_settings);
     COPY(tracking_smoothing);COPY(target_deadzone);COPY(target_y_anchor);COPY(target_stickiness);COPY(target_switch_delay_ms);
     COPY(action_zone_width);COPY(action_zone_height);COPY(deceleration_radius_px);COPY(deceleration_curve);COPY(inner_deadzone_px);COPY(outer_deadzone_px);
+    COPY(smart_control_mode);COPY(smart_profile_mode);COPY(smart_pd_ff_enabled);COPY(smart_ego_motion_enabled);COPY(smart_auto_delay_enabled);
+    COPY(smart_adaptive_kalman_enabled);COPY(smart_dynamic_deadzone_enabled);COPY(smart_esp32_inverse_enabled);
+    COPY(smart_profile_makcu);COPY(smart_profile_esp32);
     COPY(fixed_input_size);
     COPY(xy_ratio);COPY(prediction_lead);COPY(sticky_lock);
     COPY(overlay_opacity);COPY(overlay_ui_scale);COPY(language);COPY(overlay_sidebar_collapsed);COPY(overlay_exclude_from_capture);COPY(local_mcp_enabled);

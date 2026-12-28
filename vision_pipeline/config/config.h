@@ -6,6 +6,16 @@
 #include <unordered_map>
 #include <utility>
 
+struct SmartDeviceProfile
+{
+    float actuator_delay_ms = 18.0f;
+    float velocity_feedforward = 0.85f;
+    float vertical_ff_scale = 0.50f;
+    float error_damping = 0.15f;
+    float kalman_nis_gain = 0.35f;
+    float moving_deadzone_scale = 0.35f;
+};
+
 class Config
 {
 public:
@@ -55,11 +65,21 @@ public:
     float maxSpeedMultiplier;
 
     bool smart_control_mode = false;
-    float smart_actuator_delay_ms = 22.0f;
-    float smart_velocity_feedforward = 0.85f;
-    float smart_error_damping = 0.15f;
-    float smart_kalman_nis_gain = 0.35f;
-    bool smart_esp32_inverse_curve = true;
+    int smart_profile_mode = 0;
+    bool smart_pd_ff_enabled = true;
+    bool smart_ego_motion_enabled = true;
+    bool smart_auto_delay_enabled = true;
+    bool smart_adaptive_kalman_enabled = true;
+    bool smart_dynamic_deadzone_enabled = true;
+    bool smart_esp32_inverse_enabled = true;
+    SmartDeviceProfile smart_profile_makcu{};
+    SmartDeviceProfile smart_profile_esp32{26.0f, 0.95f, 0.60f, 0.20f, 0.45f, 0.45f};
+
+    const SmartDeviceProfile& activeSmartProfile() const
+    {
+        return smart_profile_mode == 2 || (smart_profile_mode == 0 && input_method == "ESP32")
+            ? smart_profile_esp32 : smart_profile_makcu;
+    }
 
     float predictionInterval;
     int prediction_futurePositions;

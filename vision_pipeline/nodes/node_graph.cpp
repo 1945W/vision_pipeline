@@ -45,6 +45,8 @@ std::uint64_t signalStamp(const Value& value)
         scalar(p.x);scalar(p.y);scalar(p.cameraX);scalar(p.cameraY);
         scalar(p.targetVelocityX);scalar(p.targetVelocityY);scalar(p.smoothingHint);
         mix(p.cameraCompensated);mix(p.targetVelocityValid);
+        scalar(p.motionVelocityX);scalar(p.motionVelocityY);mix(p.motionSource);mix(p.motionReady);
+        scalar(p.trackerSmoothingHint);
     };
     switch (value.type)
     {
@@ -63,7 +65,7 @@ std::uint64_t signalStamp(const Value& value)
     case T::Point: pointStamp(value.point);break;
     case T::Motion:
         pointStamp(value.motion.position);pointStamp(value.motion.velocity);
-        scalar(value.motion.damping);mix(value.motion.ready);mix(value.motion.futureReady);break;
+        scalar(value.motion.damping);mix(value.motion.ready);mix(value.motion.futureReady);mix(value.motion.sourceKey);break;
     case T::Calibration:mix(reinterpret_cast<std::uintptr_t>(value.calibration.get()));break;
     case T::Object:
         mix(value.Object.valid); mix(value.Object.observed); mix(value.Object.fresh); mix(value.Object.trackId); mix(value.Object.missedFrames);
@@ -75,6 +77,7 @@ std::uint64_t signalStamp(const Value& value)
         mix(value.movement.hasPreciseCounts); scalar(value.movement.pixelScaleX); scalar(value.movement.pixelScaleY);
         mix(value.movement.smartCorrection);pointStamp(value.movement.smartDampingCounts);
         pointStamp(value.movement.smartFeedforwardCounts);scalar(value.movement.smartFeedforwardFactor);
+        scalar(value.movement.smartProportionalFactor);
         for (const auto& step : value.movement.steps) { mix(step.dx); mix(step.dy); }
         break;
     case T::Detections:
@@ -2742,10 +2745,20 @@ Actions Service::evaluateDomain(const Context& context,bool vision,bool configur
                 break;
             case K::MotionEstimate:
                 out.type=T::Motion;out.valid=false;
-                if(valid&&context.estimateMotion){actions.activePredictionKeys.push_back(nodeKey);out=motionValue(context.estimateMotion(nodeKey,inputs[0].point,settings,inputs[1].boolean));}
+                if(valid&&context.estimateMotion){actions.activePredictionKeys.push_back(nodeKey);auto motion=context.estimateMotion(nodeKey,inputs[0].point,settings,inputs[1].boolean);motion.sourceKey=nodeKey;out=motionValue(motion);}
                 break;
-            case K::MotionPosition:out=point(inputs[0].motion.position);break;
-            case K::MotionVelocity:out=point(inputs[0].motion.velocity);break;
+            case K::MotionPosition:
+            {
+                auto p=inputs[0].motion.position;const auto& m=inputs[0].motion;
+                p.motionVelocityX=m.velocity.x;p.motionVelocityY=m.velocity.y;p.motionSource=m.sourceKey;p.motionReady=m.ready;
+                out=point(p);break;
+            }
+            case K::MotionVelocity:
+            {
+                auto p=inputs[0].motion.velocity;const auto& m=inputs[0].motion;
+                p.motionSource=m.sourceKey;p.motionReady=m.ready;
+                out=point(p);break;
+            }
             case K::MotionDamping:out=number(inputs[0].motion.damping);break;
             case K::MotionReady:out=boolean(inputs[0].motion.ready);break;
             case K::PredictionTime:
@@ -2769,7 +2782,14 @@ Actions Service::evaluateDomain(const Context& context,bool vision,bool configur
                     const double amount=std::clamp((distance-deadzone)/fade,0.0,1.0);
                     seconds*=amount*amount*(3.0-2.0*amount);
                 }
-                out=point(projectPoint(inputs[0].point,inputs[1].point,seconds,inputs[3].number,inputs[4].boolean));break;
+                auto projected=projectPoint(inputs[0].point,inputs[1].point,seconds,inputs[3].number,inputs[4].boolean);
+                if(inputs[0].point.motionSource != 0 && inputs[0].point.motionSource == inputs[1].point.motionSource &&
+                    inputs[0].point.motionReady && inputs[1].point.motionReady && inputs[4].boolean)
+                {
+                    projected.motionSource=inputs[0].point.motionSource;projected.motionReady=true;
+                    projected.motionVelocityX=inputs[1].point.x;projected.motionVelocityY=inputs[1].point.y;
+                }
+                out=point(projected);break;
             }
             case K::FutureTrail:
                 out=point(inputs[0].point);actions.trackingPoint=inputs[0].point;
@@ -2975,11 +2995,13 @@ Actions Service::evaluateDomain(const Context& context,bool vision,bool configur
                 {
                     const auto normalize=[&](double total,double damping,double ff) {
                         const double proportional=total-damping-ff*scaled.smartFeedforwardFactor;
-                        return proportional*factor+damping+ff*factor;
+                        const double prior=scaled.smartProportionalFactor;
+                        return proportional*(prior>0.0?factor/prior:factor)+damping+ff*factor;
                     };
                     scaled.preciseCounts.x=normalize(scaled.preciseCounts.x,scaled.smartDampingCounts.x,scaled.smartFeedforwardCounts.x);
                     scaled.preciseCounts.y=normalize(scaled.preciseCounts.y,scaled.smartDampingCounts.y,scaled.smartFeedforwardCounts.y);
                     scaled.smartFeedforwardFactor=factor;
+                    scaled.smartProportionalFactor=factor;
                     smartMovementSteps(scaled);
                     out=movement(std::move(scaled));break;
                 }

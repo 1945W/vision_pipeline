@@ -258,7 +258,7 @@ struct Esp32HidInput::Impl
         {
             // Button and handshake frames do not represent a new stick target.
         }
-        else if (s.smartControlMode && s.smartEsp32InverseCurve && !s.mouseMode)
+        else if (s.smartControlMode && s.smartEsp32InverseEnabled && !s.mouseMode)
         {
             const auto previousCommandAt = lastPrecompensatedAt;
             const double intervalSec = previousCommandAt == Clock::time_point{}
@@ -461,13 +461,20 @@ struct Esp32HidInput::Impl
         {
             Esp32Settings current;
             bool connected, shouldStop, forceReconnect;
+            std::uint64_t currentSettingsGeneration;
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 current = settings;
+                currentSettingsGeneration = settingsGeneration;
                 connected = state.connected;
                 shouldStop = stopping;
                 forceReconnect = reconnectRequested;
                 reconnectRequested = false;
+            }
+            if (currentSettingsGeneration != appliedSettingsGeneration)
+            {
+                resetPrecompensation();
+                appliedSettingsGeneration = currentSettingsGeneration;
             }
             if (forceReconnect && serialOpen)
             {
@@ -639,6 +646,8 @@ struct Esp32HidInput::Impl
     Clock::time_point lastTelemetry{};
     std::uint8_t sequence = 0;
     bool down = false, stopping = false, reconnectRequested = false, hasConnectedBefore = false;
+    std::uint64_t settingsGeneration = 0;
+    std::uint64_t appliedSettingsGeneration = 0;
     double emaShadowX = 0.0, emaShadowY = 0.0;
     Clock::time_point lastPrecompensatedAt{};
     WriteCompletionCallback writeCompletionCallback;
@@ -703,6 +712,7 @@ void Esp32HidInput::updateSettings(const Esp32Settings& settings)
     if (settings.port != impl_->settings.port || settings.baudRate != impl_->settings.baudRate)
         impl_->reconnectRequested = true;
     impl_->settings = settings;
+    ++impl_->settingsGeneration;
     impl_->wake.notify_one();
 }
 Esp32Telemetry Esp32HidInput::telemetry() const

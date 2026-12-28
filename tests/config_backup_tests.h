@@ -2,16 +2,17 @@
 
 #include "config.h"
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <string>
 
-inline void configSmartControlPersists()
+inline void smartConfigPersistence()
 {
     namespace fs = std::filesystem;
-    const auto directory = fs::path("config_smart_control_test_" +
+    const auto directory = fs::path("smart_config_test_" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directory(directory);
     struct Cleanup
@@ -24,35 +25,167 @@ inline void configSmartControlPersists()
     };
     const auto path = directory / "config.ini";
     Config settings{};
+    check(settings.loadConfig(path.string()), "Could not create smart config");
+    check(!settings.smart_control_mode && settings.smart_profile_mode == 0 &&
+        settings.smart_pd_ff_enabled && settings.smart_ego_motion_enabled &&
+        settings.smart_auto_delay_enabled && settings.smart_adaptive_kalman_enabled &&
+        settings.smart_dynamic_deadzone_enabled && settings.smart_esp32_inverse_enabled,
+        "Incorrect smart control defaults");
+    check(settings.smart_profile_makcu.actuator_delay_ms == 18.0f &&
+        settings.smart_profile_makcu.velocity_feedforward == 0.85f &&
+        settings.smart_profile_makcu.vertical_ff_scale == 0.5f &&
+        settings.smart_profile_makcu.error_damping == 0.15f &&
+        settings.smart_profile_makcu.kalman_nis_gain == 0.35f &&
+        settings.smart_profile_makcu.moving_deadzone_scale == 0.35f &&
+        settings.smart_profile_esp32.actuator_delay_ms == 26.0f &&
+        settings.smart_profile_esp32.velocity_feedforward == 0.95f &&
+        settings.smart_profile_esp32.vertical_ff_scale == 0.6f &&
+        settings.smart_profile_esp32.error_damping == 0.2f &&
+        settings.smart_profile_esp32.kalman_nis_gain == 0.45f &&
+        settings.smart_profile_esp32.moving_deadzone_scale == 0.45f,
+        "Incorrect smart profile defaults");
+
+    settings.smart_control_mode = true;
+    settings.smart_profile_mode = 1;
+    settings.smart_pd_ff_enabled = false;
+    settings.smart_ego_motion_enabled = true;
+    settings.smart_auto_delay_enabled = false;
+    settings.smart_adaptive_kalman_enabled = true;
+    settings.smart_dynamic_deadzone_enabled = false;
+    settings.smart_esp32_inverse_enabled = true;
+    settings.smart_profile_makcu = {11.125f, 0.72f, 0.32f, 0.12f, 0.42f, 0.22f};
+    settings.smart_profile_esp32 = {33.25f, 1.12f, 1.22f, 0.62f, 1.42f, 0.82f};
+    check(settings.saveConfig(), "Could not save smart config");
+    Config loaded{};
+    check(loaded.loadConfig(path.string()), "Could not reload smart config");
+    check(loaded.smart_control_mode && loaded.smart_profile_mode == 1 &&
+        !loaded.smart_pd_ff_enabled && loaded.smart_ego_motion_enabled &&
+        !loaded.smart_auto_delay_enabled && loaded.smart_adaptive_kalman_enabled &&
+        !loaded.smart_dynamic_deadzone_enabled && loaded.smart_esp32_inverse_enabled,
+        "Smart switches did not persist independently");
+    const auto same = [](const SmartDeviceProfile& a, const SmartDeviceProfile& b) {
+        return a.actuator_delay_ms == b.actuator_delay_ms &&
+            a.velocity_feedforward == b.velocity_feedforward &&
+            a.vertical_ff_scale == b.vertical_ff_scale && a.error_damping == b.error_damping &&
+            a.kalman_nis_gain == b.kalman_nis_gain && a.moving_deadzone_scale == b.moving_deadzone_scale;
+    };
+    check(same(loaded.smart_profile_makcu, settings.smart_profile_makcu) &&
+        same(loaded.smart_profile_esp32, settings.smart_profile_esp32),
+        "Smart profiles were overwritten or lost precision");
+    Config previous = loaded;
+    loaded.smart_esp32_inverse_enabled = false;
+    check(!loaded.sameInputDeviceSettings(previous), "Reload did not detect inverse setting change");
+    loaded = previous;
+    loaded.smart_control_mode = false;
+    check(!loaded.sameInputDeviceSettings(previous), "Reload did not detect smart master change");
+    loaded = previous;
+    loaded.input_method = "ESP32";
+    check(&loaded.activeSmartProfile() == &loaded.smart_profile_makcu, "Explicit MAKCU profile ignored");
+    loaded.smart_profile_mode = 0;
+    check(&loaded.activeSmartProfile() == &loaded.smart_profile_esp32, "Auto ESP32 profile ignored");
+    loaded.input_method = "MAKCU";
+    check(&loaded.activeSmartProfile() == &loaded.smart_profile_makcu, "Auto MAKCU profile ignored");
+    loaded.smart_profile_mode = 2;
+    check(&loaded.activeSmartProfile() == &loaded.smart_profile_esp32, "Explicit ESP32 profile ignored");
+    loaded.smart_profile_makcu.actuator_delay_ms = 87.0f;
+    check(loaded.smart_profile_esp32.actuator_delay_ms == 33.25f, "Profile edits are not isolated");
+
+    { std::ofstream file(path); file << "smart_profile_mode = 9\n"
+        << "smart_profile_makcu_actuator_delay_ms = 151\n"
+        << "smart_profile_makcu_velocity_feedforward = -1\n"
+        << "smart_profile_makcu_vertical_ff_scale = 2\n"
+        << "smart_profile_makcu_error_damping = -1\n"
+        << "smart_profile_makcu_kalman_nis_gain = 3\n"
+        << "smart_profile_makcu_moving_deadzone_scale = 0\n"
+        << "smart_profile_esp32_velocity_feedforward = nan\n"; }
+    check(loaded.loadConfig(path.string()) && !loaded.smart_control_mode &&
+        loaded.smart_profile_mode == 2 && loaded.smart_pd_ff_enabled &&
+        loaded.smart_profile_makcu.actuator_delay_ms == 150.0f &&
+        loaded.smart_profile_makcu.velocity_feedforward == 0.0f &&
+        loaded.smart_profile_makcu.vertical_ff_scale == 1.5f &&
+        loaded.smart_profile_makcu.error_damping == 0.0f &&
+        loaded.smart_profile_makcu.kalman_nis_gain == 2.0f &&
+        loaded.smart_profile_makcu.moving_deadzone_scale == 0.1f &&
+        loaded.smart_profile_esp32.velocity_feedforward == 0.95f,
+        "Smart config defaults, finite fallback, or ranges are incorrect");
+    loaded.smart_control_mode = true;
+    loaded.smart_profile_makcu.actuator_delay_ms = 1;
+    check(loaded.reloadApplicationSettings(path.string()) && !loaded.smart_control_mode &&
+        loaded.smart_profile_makcu.actuator_delay_ms == 150.0f,
+        "Application settings reload omitted smart settings");
+}
+
+inline void configSmartControlPersists()
+{
+    namespace fs = std::filesystem;
+    const auto directory = fs::path("config_smart_control_test_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directory(directory);
+    struct Cleanup
+    {
+        fs::path path;
+        ~Cleanup() { std::error_code error; fs::remove_all(path, error); }
+    } cleanup{directory};
+    const auto check = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    const auto path = directory / "config.ini";
+    Config settings{};
     const auto defaults = [&] {
-        return !settings.smart_control_mode && settings.smart_actuator_delay_ms == 22.0f &&
-            settings.smart_velocity_feedforward == 0.85f && settings.smart_error_damping == 0.15f &&
-            settings.smart_kalman_nis_gain == 0.35f && settings.smart_esp32_inverse_curve;
+        return !settings.smart_control_mode && settings.smart_esp32_inverse_enabled &&
+            settings.smart_profile_makcu.actuator_delay_ms == 18.0f &&
+            settings.smart_profile_esp32.actuator_delay_ms == 26.0f;
     };
     check(defaults() && settings.loadConfig(path.string()) && defaults(), "Smart control defaults are incorrect");
     { std::ofstream file(path); file << "capture_fps = 60\n"; }
     settings.smart_control_mode = true;
-    settings.smart_esp32_inverse_curve = false;
+    settings.smart_esp32_inverse_enabled = false;
     check(settings.loadConfig(path.string()) && defaults(), "Old config did not receive smart control defaults");
-    settings.smart_control_mode = true;
-    settings.smart_actuator_delay_ms = 57.125f;
-    settings.smart_velocity_feedforward = 1.375f;
-    settings.smart_error_damping = 0.625f;
-    settings.smart_kalman_nis_gain = 1.125f;
-    settings.smart_esp32_inverse_curve = false;
+    {
+        std::ofstream file(path);
+        file << "smart_control_mode = true\nsmart_actuator_delay_ms = 57.125\n"
+                "smart_velocity_feedforward = 1.375\nsmart_error_damping = 0.625\n"
+                "smart_kalman_nis_gain = 1.125\nsmart_esp32_inverse_curve = false\n";
+    }
+    const auto migrated = [](const SmartDeviceProfile& profile) {
+        return profile.actuator_delay_ms == 57.125f && profile.velocity_feedforward == 1.375f &&
+            profile.error_damping == 0.625f && profile.kalman_nis_gain == 1.125f;
+    };
+    check(settings.loadConfig(path.string()) && settings.smart_control_mode &&
+        !settings.smart_esp32_inverse_enabled && migrated(settings.smart_profile_makcu) &&
+        migrated(settings.smart_profile_esp32) &&
+        settings.smart_profile_makcu.vertical_ff_scale == 0.5f &&
+        settings.smart_profile_esp32.vertical_ff_scale == 0.6f,
+        "Legacy smart control settings did not migrate to both profiles");
     check(settings.saveConfig() && settings.loadConfig(path.string()) &&
-        settings.smart_control_mode && settings.smart_actuator_delay_ms == 57.125f &&
-        settings.smart_velocity_feedforward == 1.375f && settings.smart_error_damping == 0.625f &&
-        settings.smart_kalman_nis_gain == 1.125f && !settings.smart_esp32_inverse_curve,
-        "Smart control settings did not round-trip");
+        settings.smart_control_mode && !settings.smart_esp32_inverse_enabled &&
+        migrated(settings.smart_profile_makcu) && migrated(settings.smart_profile_esp32),
+        "Migrated smart control settings did not round-trip");
     {
         std::ofstream file(path);
         file << "smart_actuator_delay_ms = -1\nsmart_velocity_feedforward = 3\n"
-                "smart_error_damping = -2\nsmart_kalman_nis_gain = 4\n";
+                "smart_error_damping = -2\nsmart_kalman_nis_gain = 4\n"
+                "smart_esp32_inverse_curve = false\nsmart_esp32_inverse_enabled = true\n"
+                "smart_profile_makcu_actuator_delay_ms = 42\n"
+                "smart_profile_esp32_velocity_feedforward = 0.75\n";
     }
-    check(settings.loadConfig(path.string()) && settings.smart_actuator_delay_ms == 0.0f &&
-        settings.smart_velocity_feedforward == 2.0f && settings.smart_error_damping == 0.0f &&
-        settings.smart_kalman_nis_gain == 2.0f, "Smart control bounds were not enforced");
+    check(settings.loadConfig(path.string()) && settings.smart_esp32_inverse_enabled &&
+        settings.smart_profile_makcu.actuator_delay_ms == 42.0f &&
+        settings.smart_profile_esp32.actuator_delay_ms == 0.0f &&
+        settings.smart_profile_makcu.velocity_feedforward == 2.0f &&
+        settings.smart_profile_esp32.velocity_feedforward == 0.75f &&
+        settings.smart_profile_makcu.error_damping == 0.0f &&
+        settings.smart_profile_esp32.error_damping == 0.0f &&
+        settings.smart_profile_makcu.kalman_nis_gain == 2.0f &&
+        settings.smart_profile_esp32.kalman_nis_gain == 2.0f,
+        "Profile precedence or legacy smart control bounds were not enforced");
+    { std::ofstream file(path); file << "smart_actuator_delay_ms = nan\n"
+        "smart_profile_makcu_actuator_delay_ms = nan\n"
+        "smart_esp32_inverse_curve = true\nsmart_esp32_inverse_enabled = false\n"; }
+    check(settings.loadConfig(path.string()) && !settings.smart_esp32_inverse_enabled &&
+        settings.smart_profile_makcu.actuator_delay_ms == 18.0f &&
+        settings.smart_profile_esp32.actuator_delay_ms == 22.0f,
+        "Invalid profile or legacy values did not use their respective defaults");
 }
 
 inline void configBackupAndRestore()
