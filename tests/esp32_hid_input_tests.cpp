@@ -169,12 +169,12 @@ double firmwareTarget(int delta, const Esp32Settings& settings)
         static_cast<double>(boundValue(settings.maxStepClamp, 10, 127)));
 }
 
-double heldFirmwareOutput(double target, double previous, const Esp32Settings& settings, int ticks)
+double impulseFirmwareOutput(double target, double previous, const Esp32Settings& settings, int ticks)
 {
     const int smoothing = std::max(0, std::min(settings.emaSmoothing, 90));
     const double alpha = std::clamp(1.0 - smoothing / 100.0, 0.05, 1.0);
     const double residual = std::pow(1.0 - alpha, ticks);
-    return residual * previous + (1.0 - residual) * target;
+    return residual * previous + alpha * target;
 }
 
 std::array<std::uint8_t, 12> telemetry(std::uint8_t ack)
@@ -450,9 +450,9 @@ void testSmartInverseCurveRoundTripAndLegacy()
         require(frameAxis(zeroFrame, 2) == 0 && frameAxis(zeroFrame, 4) == 0,
             "zero desired stick output must not become a nonzero inverse S-curve command");
         const auto frame = sendMoveAndGetAck(input, fake, 30, -24, firstAt + 5ms);
-        const double outputX = heldFirmwareOutput(firmwareTarget(frameAxis(frame, 2), settings),
+        const double outputX = impulseFirmwareOutput(firmwareTarget(frameAxis(frame, 2), settings),
             0.0, settings, 5);
-        const double outputY = heldFirmwareOutput(firmwareTarget(frameAxis(frame, 4), settings),
+        const double outputY = impulseFirmwareOutput(firmwareTarget(frameAxis(frame, 4), settings),
             0.0, settings, 5);
         if (!(std::abs(outputX - 30.0) <= 1.0 && std::abs(outputY + 24.0) <= 1.0))
             throw std::runtime_error("smart inverse round-trip curve " + std::to_string(curve) +
@@ -498,7 +498,7 @@ void testSmartInverseClampAndIdleReset()
     const auto firstAt = std::chrono::steady_clock::now();
     const auto first = sendMoveAndGetAck(input, fake, 80, 0, firstAt);
     require(firmwareTarget(frameAxis(first, 2), settings) == 20.0 &&
-        std::abs(heldFirmwareOutput(firmwareTarget(frameAxis(first, 2), settings),
+        std::abs(impulseFirmwareOutput(firmwareTarget(frameAxis(first, 2), settings),
             0.0, settings, 1) - 10.0) <= 1.0,
         "smart inverse ignored firmware max-step clamp");
 
@@ -561,7 +561,8 @@ void testSmartInverseQuickMoveAfterHeartbeat()
     Esp32HidInput input(settings, std::make_unique<FakeSerial>(fake));
     eventually([&] { return input.isOpen(); }, "smart heartbeat connection timed out");
 
-    sendMoveAndGetAck(input, fake, 127, 0, std::chrono::steady_clock::now());
+    const auto firstAt = std::chrono::steady_clock::now();
+    sendMoveAndGetAck(input, fake, 127, 0, firstAt);
     const auto previousAck = input.telemetry().ackSeq;
     eventually([&] {
         const auto ack = input.telemetry().ackSeq;
@@ -577,13 +578,38 @@ void testSmartInverseQuickMoveAfterHeartbeat()
     const auto heartbeatSequence = input.telemetry().ackSeq;
     const auto heartbeatAt = writeTimeForSequence(fake, heartbeatSequence);
     require(heartbeatAt != std::chrono::steady_clock::time_point{}, "heartbeat write timestamp missing");
-    const auto quickAt = heartbeatAt + 20ms;
-    const auto quickMove = sendMoveAndGetAck(input, fake, 13, 0, quickAt);
-    const double residual = std::pow(0.9, 20);
-    const int expected = static_cast<int>(std::lround((13.0 - residual * (127.0 * residual)) /
-        (1.0 - residual)));
+    const auto quickAt = heartbeatAt + 5ms;
+    const auto quickMove = sendMoveAndGetAck(input, fake, 9, 0, quickAt);
+    const int ticks = std::max(1, static_cast<int>(std::lround(
+        std::chrono::duration<double>(quickAt - firstAt).count() * 1000.0)));
+    const double residual = std::pow(0.9, ticks);
+    const int expected = static_cast<int>(std::lround((9.0 - residual * 127.0) / 0.1));
     require(frameAxis(quickMove, 2) == expected,
-        "quick post-heartbeat move did not use only post-zero-send EMA decay");
+        "heartbeat must not restart one-tick impulse decay");
+    input.stop();
+}
+
+void testSmartInverseButtonFrameKeepsShadow()
+{
+    auto fake = std::make_shared<FakeState>();
+    Esp32Settings settings;
+    settings.smartControlMode = true;
+    settings.emaSmoothing = 90;
+    Esp32HidInput input(settings, std::make_unique<FakeSerial>(fake));
+    eventually([&] { return input.isOpen(); }, "smart button connection timed out");
+
+    const auto firstAt = std::chrono::steady_clock::now();
+    const auto first = sendMoveAndGetAck(input, fake, 5, -5, firstAt);
+    require(frameAxis(first, 2) == 50 && frameAxis(first, 4) == -50,
+        "first correction must be a one-tick impulse");
+    const auto previousAck = input.telemetry().ackSeq;
+    require(input.leftDown(), "smart button press rejected");
+    eventually([&] { return input.telemetry().ackSeq != previousAck; },
+        "smart button press was not acknowledged");
+    const auto next = sendMoveAndGetAck(input, fake, -3, 3, firstAt + 5ms);
+    const auto expected = static_cast<int>(std::lround((-3.0 - std::pow(0.9, 5) * 5.0) / 0.1));
+    require(frameAxis(next, 2) == expected && frameAxis(next, 4) == -expected,
+        "button frame must not change the correction shadow");
     input.stop();
 }
 
@@ -615,7 +641,7 @@ void testSmartInverseSettingsToggleResetsShadow()
 
 int main()
 {
-    try { testProtocol(); testReconnect(); testAcknowledgementsAndStaleConnection(); testDeviceSwitchRelease(); testHandshake(); testQueueDropTelemetry(); testSmartInverseCurveRoundTripAndLegacy(); testSmartInverseClampAndIdleReset(); testSmartInverseReleaseReconnectAndHeartbeatResets(); testSmartInverseQuickMoveAfterHeartbeat(); testSmartInverseSettingsToggleResetsShadow(); }
+    try { testProtocol(); testReconnect(); testAcknowledgementsAndStaleConnection(); testDeviceSwitchRelease(); testHandshake(); testQueueDropTelemetry(); testSmartInverseCurveRoundTripAndLegacy(); testSmartInverseClampAndIdleReset(); testSmartInverseReleaseReconnectAndHeartbeatResets(); testSmartInverseQuickMoveAfterHeartbeat(); testSmartInverseButtonFrameKeepsShadow(); testSmartInverseSettingsToggleResetsShadow(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "ESP32 backend tests passed\n";
     return 0;

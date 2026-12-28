@@ -656,7 +656,7 @@ void draw_ally_page(AllyPage page)
     ImGui::EndChild();
     }
 
-    if (show(AllyPage::Tracking) && searchMatches(searchQuery, {"tracking", "speed", "action", "deceleration", "lock", "deadzone", "prediction", "smoothing", "fov", "sensitivity", "target", "anchor", "stickiness", "smart", "profile", "makcu", "esp32", "наведение", "скорость", "зона", "прогноз", "сглаживание", "чувствительность", "цель"}))
+    if (show(AllyPage::Tracking) && searchMatches(searchQuery, {"tracking", "speed", "action", "deceleration", "lock", "deadzone", "prediction", "smoothing", "fov", "sensitivity", "target", "anchor", "stickiness", "smart", "smart control", "profile", "makcu", "esp32", "feedforward", "delay", "kalman", "умный режим", "наведение", "скорость", "зона", "прогноз", "сглаживание", "чувствительность", "цель"}))
     {
     ImGui::BeginChild("##tracking_speed_card", ImVec2(columnWidth, 0.0f),
         ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);

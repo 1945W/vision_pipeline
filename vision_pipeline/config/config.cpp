@@ -619,20 +619,26 @@ bool Config::loadConfigInternal(const std::string& filename, bool strict)
     smart_auto_delay_enabled = get_bool("smart_auto_delay_enabled", true);
     smart_adaptive_kalman_enabled = get_bool("smart_adaptive_kalman_enabled", true);
     smart_dynamic_deadzone_enabled = get_bool("smart_dynamic_deadzone_enabled", true);
-    smart_esp32_inverse_enabled = get_bool("smart_esp32_inverse_enabled", true);
+    smart_esp32_inverse_enabled = ini.GetValue("", "smart_esp32_inverse_enabled", nullptr)
+        ? get_bool("smart_esp32_inverse_enabled", true)
+        : get_bool("smart_esp32_inverse_curve", true);
     const auto loadSmartProfile = [&](const char* prefix, const SmartDeviceProfile& defaults) {
         SmartDeviceProfile profile;
-        const auto read = [&](const char* name, float fallback, double min, double max) {
+        const auto read = [&](const char* name, float fallback, double min, double max, bool legacy, float legacyFallback) {
             const auto key = std::string(prefix) + name;
-            const double value = get_double(key.c_str(), fallback);
-            return static_cast<float>(std::clamp(std::isfinite(value) ? value : static_cast<double>(fallback), min, max));
+            const auto legacyKey = std::string("smart_") + name;
+            const bool useLegacy = legacy && !ini.GetValue("", key.c_str(), nullptr) &&
+                ini.GetValue("", legacyKey.c_str(), nullptr);
+            const double selectedFallback = useLegacy ? legacyFallback : fallback;
+            const double value = get_double(useLegacy ? legacyKey.c_str() : key.c_str(), selectedFallback);
+            return static_cast<float>(std::clamp(std::isfinite(value) ? value : selectedFallback, min, max));
         };
-        profile.actuator_delay_ms = read("actuator_delay_ms", defaults.actuator_delay_ms, 0.0, 150.0);
-        profile.velocity_feedforward = read("velocity_feedforward", defaults.velocity_feedforward, 0.0, 2.0);
-        profile.vertical_ff_scale = read("vertical_ff_scale", defaults.vertical_ff_scale, 0.0, 1.5);
-        profile.error_damping = read("error_damping", defaults.error_damping, 0.0, 1.0);
-        profile.kalman_nis_gain = read("kalman_nis_gain", defaults.kalman_nis_gain, 0.0, 2.0);
-        profile.moving_deadzone_scale = read("moving_deadzone_scale", defaults.moving_deadzone_scale, 0.1, 1.0);
+        profile.actuator_delay_ms = read("actuator_delay_ms", defaults.actuator_delay_ms, 0.0, 150.0, true, 22.0f);
+        profile.velocity_feedforward = read("velocity_feedforward", defaults.velocity_feedforward, 0.0, 2.0, true, 0.85f);
+        profile.vertical_ff_scale = read("vertical_ff_scale", defaults.vertical_ff_scale, 0.0, 1.5, false, 0.0f);
+        profile.error_damping = read("error_damping", defaults.error_damping, 0.0, 1.0, true, 0.15f);
+        profile.kalman_nis_gain = read("kalman_nis_gain", defaults.kalman_nis_gain, 0.0, 2.0, true, 0.35f);
+        profile.moving_deadzone_scale = read("moving_deadzone_scale", defaults.moving_deadzone_scale, 0.1, 1.0, false, 0.0f);
         return profile;
     };
     smart_profile_makcu = loadSmartProfile("smart_profile_makcu_", SmartDeviceProfile{});
@@ -996,7 +1002,6 @@ bool Config::saveConfig(const std::string& filename)
         << "minSpeedMultiplier = " << minSpeedMultiplier << "\n"
         << "maxSpeedMultiplier = " << maxSpeedMultiplier << "\n"
 
-        << std::fixed << std::setprecision(2)
         << "predictionInterval = " << predictionInterval << "\n"
         << "prediction_futurePositions = " << prediction_futurePositions << "\n"
         << "draw_futurePositions = " << (draw_futurePositions ? "true" : "false") << "\n"
