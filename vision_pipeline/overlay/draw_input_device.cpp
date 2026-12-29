@@ -35,6 +35,8 @@ Esp32Settings esp32SettingsFromConfig()
     settings.burstMs = config.esp32_burst_ms;
     settings.activationButton = config.esp32_activation_button;
     settings.autoReconnect = config.esp32_auto_reconnect;
+    settings.smartControlMode = config.smart_control_mode;
+    settings.smartEsp32InverseEnabled = config.smart_esp32_inverse_enabled;
     return settings;
 }
 
@@ -139,9 +141,7 @@ void drawEsp32Settings()
     if (changed)
     {
         OverlayConfig_MarkDirty();
-        std::lock_guard<std::mutex> lock(inputDevicesMutex);
-        if (auto* device = dynamic_cast<Esp32HidInput*>(activeMouseInputOwner.get()))
-            device->updateSettings(esp32SettingsFromConfig());
+        Overlay_UpdateEsp32Settings();
     }
     Esp32Telemetry telemetry;
     {
@@ -233,6 +233,13 @@ void drawEsp32Settings()
         ImGui::Text("%s: %llu", tr("Dropped frames", "Потерянные кадры"), static_cast<unsigned long long>(telemetry.droppedFrames));
     }
 }
+}
+
+void Overlay_UpdateEsp32Settings()
+{
+    std::lock_guard<std::mutex> lock(inputDevicesMutex);
+    if (auto* device = dynamic_cast<Esp32HidInput*>(activeMouseInputOwner.get()))
+        device->updateSettings(esp32SettingsFromConfig());
 }
 
 void draw_input_device()

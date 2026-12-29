@@ -94,6 +94,47 @@ void testAxisRatioInCalibratedMousePath()
         std::abs(lower.movement.preciseCounts.y*9-upper.movement.preciseCounts.y)<1e-9,
         "Calibrated mouse movement did not apply the X/Y sensitivity ratio");
 }
+void testMotionVelocityProvenance()
+{
+    Service service;Fixture fixture;auto workspace=defaults();
+    auto& graph=workspace.graphs[0];
+    int estimate=0, project=0;
+    for (const auto& n:graph.nodes)
+    {
+        if(n.kind==NodeKind::MotionEstimate) estimate=n.id;
+        if(n.kind==NodeKind::ProjectPoint) project=n.id;
+    }
+    require(estimate!=0,"Default graph has no motion estimator");
+    double multiplier=1.0;
+    fixture.context.estimateMotion=[&](int key,Point p,const Node&,bool) {
+        return MotionData{p,{key==estimate?10.0*multiplier:-20.0*multiplier,0},0,true,true};
+    };
+    service.setTelemetryEnabled(true);
+    auto projected=[&]() {
+        const auto telemetry=service.telemetry();
+        const auto found=std::find_if(telemetry.graphs[0].begin(),telemetry.graphs[0].end(),
+            [&](const NodeValue& v){return v.nodeId==project;});
+        require(found!=telemetry.graphs[0].end() && found->value.valid,"Projected motion missing");
+        return found->value.point;
+    };
+    publish(service,workspace);
+    service.evaluate(fixture.context);
+    auto first=projected();
+    require(first.motionReady&&first.motionSource!=0&&first.motionVelocityX==10,"Motion provenance was lost");
+    multiplier=2;std::this_thread::sleep_for(std::chrono::milliseconds(40));service.evaluate(fixture.context);
+    auto updated=projected();
+    require(updated.motionReady&&updated.motionVelocityX==20,"Velocity-only updates were lost");
+    auto other=node(graph,estimate);other.id=999;graph.nodes.push_back(other);
+    for (auto& link:graph.links)
+    {
+        if(link.fromNode==estimate)link.fromNode=999;
+        if(link.toNode==estimate)link.toNode=999;
+    }
+    publish(service,workspace);std::this_thread::sleep_for(std::chrono::milliseconds(40));service.evaluate(fixture.context);
+    auto second=projected();
+    require(second.motionReady&&second.motionVelocityX==-40&&second.motionSource!=first.motionSource,
+        "Second branch used another branch's velocity");
+}
 void testBranchActivityAndBypass()
 {
     Service s;Fixture f;auto w=defaults();w.graphs[0].nodes.clear();w.graphs[0].links.clear();w.graphs[0].groups.clear();auto& g=w.graphs[1];
@@ -157,6 +198,20 @@ void testMovementMetadataAndTiming()
 {
     Service s;Fixture f;auto w=emptyWorkspace();auto& g=w.graphs[0];constant(g,1,1,true);g.nodes.push_back(defaultNode(NodeKind::Center,2));constant(g,3,1);auto delta=defaultNode(NodeKind::MouseDelta,4);delta.parameters["legacy_center"]=1;g.nodes.push_back(delta);g.nodes.push_back(defaultNode(NodeKind::NormalizeFps,5));g.nodes.push_back(defaultNode(NodeKind::CaptureFps,6));g.nodes.push_back(defaultNode(NodeKind::trackingOutput,7));g.links={{1,0,7,0},{2,0,4,0},{3,0,4,1},{4,0,5,0},{6,0,5,1},{5,0,7,1}};
     f.context.captureFps=40;f.context.mouseDelta=[](int,Point,double,Point,const Node&,Point){Movement m;m.steps={{2,0}};m.preciseCounts={2.99,0};m.hasPreciseCounts=true;m.pixelScaleX=2;m.pixelScaleY=3;return m;};publish(s,w);auto a=s.evaluate(f.context);require(a.tracking&&a.movement.steps[0].dx==2,"FPS scaling must precede original truncation");require(a.movement.pixelScaleX==2&&!a.movement.hasPreciseCounts,"Calibration metadata must survive normalization");
+    f.context.captureFps=60;
+    for (bool legacyFps : {false,true})
+    {
+        f.context.mouseDelta=[legacyFps](int,Point,double,Point,const Node&,Point) {
+            Movement m;m.hasPreciseCounts=true;m.pixelScaleX=m.pixelScaleY=1;
+            m.preciseCounts={legacyFps?10.0:20.0,0};
+            m=applySmartController(std::move(m),{10,0},{10,0},0.1,0.8,0.2,legacyFps?0.5:1.0);
+            m.smartProportionalFactor=legacyFps?0.5:1.0;
+            return m;
+        };
+        a=s.evaluate(f.context);
+        require(a.movement.smartCorrection&&std::abs(a.movement.preciseCounts.x-10.2)<1e-9,
+            "FPS normalization must scale proportional and feedforward once while retaining damping");
+    }
     auto& r=w.graphs[2];constant(r,1,2);constant(r,2,0.25);r.nodes.push_back(defaultNode(NodeKind::Pulse,3));constant(r,4,5);r.nodes.push_back(defaultNode(NodeKind::StabilizationOutput,5));r.links={{1,0,3,0},{2,0,3,1},{3,0,5,0},{4,0,5,1}};publish(s,w);f.context.elapsedSeconds=0.49;require(s.evaluate(f.context).Stabilization,"Pulse duty interval must be active");f.context.elapsedSeconds=0.5;require(!s.evaluate(f.context).Stabilization,"Pulse boundary must turn off");
 }
 struct VisionFixture
@@ -648,6 +703,6 @@ int main()
     catch(const std::exception& error){std::cerr<<"Stabilization calibration test failed: "<<error.what()<<'\n';return 1;}
     try{run("testLayoutFitsExpandedNodesAndNestedGroups",testLayoutFitsExpandedNodesAndNestedGroups);run("testHistoricalStarterLayoutMigrationPreservesWiring",testHistoricalStarterLayoutMigrationPreservesWiring);run("testSplitStarterWorkflowMigratesWithoutChangingLogic",testSplitStarterWorkflowMigratesWithoutChangingLogic);run("testManualDimensionsAreDurablePresentationOnly",testManualDimensionsAreDurablePresentationOnly);run("testIntegerArithmeticAndConversions",testIntegerArithmeticAndConversions);run("testIntegerObjectPropertiesKeepLegacyConnections",testIntegerObjectPropertiesKeepLegacyConnections);run("testNodeBindings",testNodeBindings);run("testOutputLayers",testOutputLayers);run("testWireBendsArePersistentVisualMetadata",testWireBendsArePersistentVisualMetadata);}
     catch(const std::exception& error){std::cerr<<"Node layout test failed: "<<error.what()<<'\n';return 1;}
-    try{run("testGeometryInputsAndLegacyPortMigration",testGeometryInputsAndLegacyPortMigration);run("testWorkflowRegressions",testWorkflowRegressions);run("testDefaultExecution",testDefaultExecution);run("testPayloadAndFilters",testPayloadAndFilters);run("testPerNodeSettingsAndPorts",testPerNodeSettingsAndPorts);run("testAxisRatioInCalibratedMousePath",testAxisRatioInCalibratedMousePath);run("testBranchActivityAndBypass",testBranchActivityAndBypass);run("testKeyEvents",testKeyEvents);run("testCapturedInputDoesNotCreateEdges",testCapturedInputDoesNotCreateEdges);run("testIncompleteAndValidation",testIncompleteAndValidation);run("testMovementMetadataAndTiming",testMovementMetadataAndTiming);run("testPersistence",testPersistence);run("testWireTiesArePersistentVisualMetadata",testWireTiesArePersistentVisualMetadata);run("testDisableIsDistinctFromBypassAndPersists",testDisableIsDistinctFromBypassAndPersists);run("testRealSignalTelemetryAndBriefEdges",testRealSignalTelemetryAndBriefEdges);run("testFrameSignalsIgnoreRepaintsAndMonitoringCanSleep",testFrameSignalsIgnoreRepaintsAndMonitoringCanSleep);run("testNewInputEventsPropagateThroughUnchangedValues",testNewInputEventsPropagateThroughUnchangedValues);run("testVisionExecutionAndLaziness",testVisionExecutionAndLaziness);run("testVisionDepthOrderingAndOptionalOutputs",testVisionDepthOrderingAndOptionalOutputs);run("testVisionOptionalDepthFailure",testVisionOptionalDepthFailure);run("testMultipleInferenceAndCaptureConstraint",testMultipleInferenceAndCaptureConstraint);run("testVisionProviderFailureIsolation",testVisionProviderFailureIsolation);run("testConcurrentVisionAndControl",testConcurrentVisionAndControl);run("testScreenshotOutput",testScreenshotOutput);std::cout<<"Node graph tests passed\n";return 0;}
+    try{run("testMotionVelocityProvenance",testMotionVelocityProvenance);run("testGeometryInputsAndLegacyPortMigration",testGeometryInputsAndLegacyPortMigration);run("testWorkflowRegressions",testWorkflowRegressions);run("testDefaultExecution",testDefaultExecution);run("testPayloadAndFilters",testPayloadAndFilters);run("testPerNodeSettingsAndPorts",testPerNodeSettingsAndPorts);run("testAxisRatioInCalibratedMousePath",testAxisRatioInCalibratedMousePath);run("testBranchActivityAndBypass",testBranchActivityAndBypass);run("testKeyEvents",testKeyEvents);run("testCapturedInputDoesNotCreateEdges",testCapturedInputDoesNotCreateEdges);run("testIncompleteAndValidation",testIncompleteAndValidation);run("testMovementMetadataAndTiming",testMovementMetadataAndTiming);run("testPersistence",testPersistence);run("testWireTiesArePersistentVisualMetadata",testWireTiesArePersistentVisualMetadata);run("testDisableIsDistinctFromBypassAndPersists",testDisableIsDistinctFromBypassAndPersists);run("testRealSignalTelemetryAndBriefEdges",testRealSignalTelemetryAndBriefEdges);run("testFrameSignalsIgnoreRepaintsAndMonitoringCanSleep",testFrameSignalsIgnoreRepaintsAndMonitoringCanSleep);run("testNewInputEventsPropagateThroughUnchangedValues",testNewInputEventsPropagateThroughUnchangedValues);run("testVisionExecutionAndLaziness",testVisionExecutionAndLaziness);run("testVisionDepthOrderingAndOptionalOutputs",testVisionDepthOrderingAndOptionalOutputs);run("testVisionOptionalDepthFailure",testVisionOptionalDepthFailure);run("testMultipleInferenceAndCaptureConstraint",testMultipleInferenceAndCaptureConstraint);run("testVisionProviderFailureIsolation",testVisionProviderFailureIsolation);run("testConcurrentVisionAndControl",testConcurrentVisionAndControl);run("testScreenshotOutput",testScreenshotOutput);std::cout<<"Node graph tests passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<"Node graph test failed: "<<error.what()<<'\n';return 1;}
 }

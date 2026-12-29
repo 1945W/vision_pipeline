@@ -70,7 +70,20 @@ enum class NodeKind
     AppendPoint, MergePoints, PointAt, PredictPath, PointTrail, ReroutePoints, RerouteDrawing, GetPoints, SetPoints, GetDrawing, SetDrawing, RerouteDrawingStyle, GetDrawingStyle, SetDrawingStyle, Count,
     Float = Number, RerouteFloat = RerouteNumber
 };
-struct Point { double x = 0.0; double y = 0.0; };
+struct Point
+{
+    double x = 0.0;
+    double y = 0.0;
+    // Optional runtime-only provenance for a point derived from motion.
+    double motionVelocityX = 0.0, motionVelocityY = 0.0;
+    int motionSource = 0;
+    bool motionReady = false;
+    double trackerSmoothingHint = -1.0;
+    double cameraX = 0.0, cameraY = 0.0;
+    double targetVelocityX = 0.0, targetVelocityY = 0.0;
+    double smoothingHint = 0.0;
+    bool cameraCompensated = false, targetVelocityValid = false;
+};
 struct CalibrationData
 {
     Point degreesPerPixel,countsPerDegree,pixelsPerCount;
@@ -87,6 +100,7 @@ struct MotionData
     Point position,velocity;
     double damping=0;
     bool ready=false,futureReady=false;
+    int sourceKey=0;
 };
 Point projectPoint(Point position,Point velocity,double seconds,double damping,bool ready=true);
 struct MonitorInfo
@@ -162,9 +176,15 @@ struct Movement
     double pixelScaleX = 0.0, pixelScaleY = 0.0;
     Point preciseCounts;
     bool hasPreciseCounts = false;
+    Point smartDampingCounts, smartFeedforwardCounts;
+    double smartFeedforwardFactor = 1.0;
+    double smartProportionalFactor = 1.0;
+    bool smartCorrection = false;
 };
 Movement pixelsToCounts(Point delta,const CalibrationData& calibration);
 Movement applyMouseSpeed(const Movement& movement,double speed);
+Movement applySmartController(Movement proportional, Point targetVelocity, Point cameraVelocity,
+    double dt, double feedforward, double damping, double fpsFactor);
 struct PreviewImage;
 using Preview=std::shared_ptr<const PreviewImage>;
 struct SettingsData

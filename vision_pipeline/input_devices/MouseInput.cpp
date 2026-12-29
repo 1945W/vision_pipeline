@@ -664,6 +664,8 @@ std::unique_ptr<IMouseInput> CreateMouseInputDevice(const Config& config)
         settings.burstMs = config.esp32_burst_ms;
         settings.activationButton = config.esp32_activation_button;
         settings.autoReconnect = config.esp32_auto_reconnect;
+        settings.smartControlMode = config.smart_control_mode;
+        settings.smartEsp32InverseEnabled = config.smart_esp32_inverse_enabled;
         return std::make_unique<Esp32HidInput>(settings);
     }
     case MouseInputMethod::Win32:

@@ -656,7 +656,7 @@ void draw_ally_page(AllyPage page)
     ImGui::EndChild();
     }
 
-    if (show(AllyPage::Tracking) && searchMatches(searchQuery, {"tracking", "speed", "action", "deceleration", "lock", "deadzone", "prediction", "smoothing", "fov", "sensitivity", "target", "anchor", "stickiness", "наведение", "скорость", "зона", "прогноз", "сглаживание", "чувствительность", "цель"}))
+    if (show(AllyPage::Tracking) && searchMatches(searchQuery, {"tracking", "speed", "action", "deceleration", "lock", "deadzone", "prediction", "smoothing", "fov", "sensitivity", "target", "anchor", "stickiness", "smart", "smart control", "profile", "makcu", "esp32", "feedforward", "delay", "kalman", "умный режим", "наведение", "скорость", "зона", "прогноз", "сглаживание", "чувствительность", "цель"}))
     {
     ImGui::BeginChild("##tracking_speed_card", ImVec2(columnWidth, 0.0f),
         ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
@@ -667,6 +667,50 @@ void draw_ally_page(AllyPage page)
         configChanged = graphChanged = true;
     ImGui::Separator();
     ImGui::TextUnformatted(tr("Sensitivity", "Чувствительность"));
+    if (ImGui::Checkbox(tr("Smart Control Mode", "Умное управление"), &config.smart_control_mode))
+    {
+        configChanged = true;
+        Overlay_UpdateEsp32Settings();
+    }
+    ImGui::BeginDisabled(!config.smart_control_mode);
+    const char* smartProfiles[] = {tr("Auto", "Авто"), "MAKCU (Mouse)", "ESP32-S3 (Controller)"};
+    if (combo(tr("Smart device profile", "Профиль устройства"), &config.smart_profile_mode, smartProfiles, IM_ARRAYSIZE(smartProfiles)))
+        configChanged = true;
+    if (ImGui::Checkbox(tr("PD + Velocity Feedforward", "ПД + упреждение по скорости"), &config.smart_pd_ff_enabled))
+        configChanged = true;
+    if (ImGui::Checkbox(tr("Delay-Aligned Ego-Motion Compensation", "Компенсация движения камеры с задержкой"), &config.smart_ego_motion_enabled))
+        configChanged = true;
+    if (ImGui::Checkbox(tr("Auto Hardware Latency Calibration", "Автокалибровка задержки устройства"), &config.smart_auto_delay_enabled))
+        configChanged = true;
+    if (ImGui::Checkbox(tr("Per-Axis Adaptive NIS Kalman Tuning", "Адаптивный фильтр Калмана по осям"), &config.smart_adaptive_kalman_enabled))
+        configChanged = true;
+    if (ImGui::Checkbox(tr("Velocity-Adaptive Micro-Deadzone", "Адаптивная мёртвая зона"), &config.smart_dynamic_deadzone_enabled))
+        configChanged = true;
+    if (ImGui::Checkbox(tr("ESP32 Stick Curve & EMA Pre-Inverse", "Обратная кривая стика и EMA ESP32"), &config.smart_esp32_inverse_enabled))
+    {
+        configChanged = true;
+        Overlay_UpdateEsp32Settings();
+    }
+    const auto smartProfileEditor = [&](const char* label, SmartDeviceProfile& profile) {
+        if (!ImGui::TreeNode(label))
+            return;
+        const auto slider = [&](const char* text, const char* id, float& value, float min, float max, const char* format) {
+            ImGui::TextUnformatted(text);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::SliderFloat(id, &value, min, max, format))
+                configChanged = true;
+        };
+        slider(tr("Base Actuator/Render Delay (ms)", "Базовая задержка (мс)"), "##delay", profile.actuator_delay_ms, 0.0f, 150.0f, "%.1f");
+        slider(tr("Velocity Feedforward (K_ff_x)", "Упреждение по скорости (K_ff_x)"), "##ff", profile.velocity_feedforward, 0.0f, 2.0f, "%.2f");
+        slider(tr("Vertical FF Ratio (K_ff_y / K_ff_x)", "Вертикальный коэффициент FF"), "##vertical", profile.vertical_ff_scale, 0.0f, 1.5f, "%.2f");
+        slider(tr("Camera-Compensated Damping (K_d)", "Демпфирование движения камеры (K_d)"), "##damping", profile.error_damping, 0.0f, 1.0f, "%.2f");
+        slider(tr("Adaptive Kalman NIS Gain", "Усиление адаптивного фильтра Калмана"), "##nis", profile.kalman_nis_gain, 0.0f, 2.0f, "%.2f");
+        slider(tr("Moving Target Deadzone Scale", "Масштаб мёртвой зоны движущейся цели"), "##deadzone", profile.moving_deadzone_scale, 0.1f, 1.0f, "%.2f");
+        ImGui::TreePop();
+    };
+    smartProfileEditor("MAKCU (Mouse)##smart_makcu", config.smart_profile_makcu);
+    smartProfileEditor("ESP32-S3 (Controller)##smart_esp32", config.smart_profile_esp32);
+    ImGui::EndDisabled();
     ImGui::TextUnformatted(tr("Horizontal FOV", "Горизонтальный FOV"));
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::SliderInt("##fovX", &config.fovX, 1, 179))
