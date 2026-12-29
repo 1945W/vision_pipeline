@@ -480,9 +480,10 @@ VirtualCameraCapture::VirtualCameraCapture(
         bool accepted = false;
         for (const int format : preferredFormats)
         {
-            cap_->set(cv::CAP_PROP_FOURCC, format);
-            cap_->set(cv::CAP_PROP_FRAME_WIDTH, even(w));
-            cap_->set(cv::CAP_PROP_FRAME_HEIGHT, even(h));
+        cap_->set(cv::CAP_PROP_BUFFERSIZE, 1);
+        cap_->set(cv::CAP_PROP_FOURCC, format);
+        cap_->set(cv::CAP_PROP_FRAME_WIDTH, even(w));
+        cap_->set(cv::CAP_PROP_FRAME_HEIGHT, even(h));
             if (captureFps_ > 0)
                 cap_->set(cv::CAP_PROP_FPS, captureFps_);
 
@@ -512,14 +513,13 @@ VirtualCameraCapture::VirtualCameraCapture(
             h = actualHeight;
     };
     bool formatAccepted = negotiateFormat();
-    if (!formatAccepted && cap_->get(cv::CAP_PROP_FPS) >= 90.0)
-        throw std::runtime_error("[VirtualCamera] Unable to negotiate a preferred capture format");
     updateActualDimensions();
 
     if (captureFps_ >= 100 && (w >= 1920 || autoMode) && cap_->get(cv::CAP_PROP_FPS) < 90.0)
     {
         if (verbose_)
         {
+            std::cout << "[VirtualCamera] Actual capture format: " << negotiatedFourcc_ << ", " << w << "x" << h << " @ " << cap_->get(cv::CAP_PROP_FPS) << " FPS" << std::endl;
             std::cout << "[VirtualCamera] FPS is " << cap_->get(cv::CAP_PROP_FPS)
                       << " at 1080p. Falling back to 1280x720 @ 120 FPS." << std::endl;
         }
