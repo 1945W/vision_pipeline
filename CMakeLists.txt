@@ -32,6 +32,13 @@ if(NOT WIN32)
     target_compile_features(pipeline_diagnostics_tests PRIVATE cxx_std_20)
     target_include_directories(pipeline_diagnostics_tests PRIVATE vision_pipeline)
     add_test(NAME pipeline_diagnostics_regressions COMMAND pipeline_diagnostics_tests)
+    add_executable(uvc_mode_scorer_tests
+        tests/uvc_mode_scorer_tests.cpp
+        vision_pipeline/capture/uvc/uvc_common.cpp
+        vision_pipeline/capture/uvc/uvc_mode_scorer.cpp)
+    target_compile_features(uvc_mode_scorer_tests PRIVATE cxx_std_20)
+    target_include_directories(uvc_mode_scorer_tests PRIVATE vision_pipeline)
+    add_test(NAME uvc_mode_scorer_regressions COMMAND uvc_mode_scorer_tests)
     find_package(OpenCV QUIET COMPONENTS core imgproc dnn)
     if(OpenCV_FOUND)
         add_executable(inference_hotpath_tests
@@ -682,6 +689,31 @@ if(BUILD_TESTING)
         target_compile_options(overlay_window_geometry_tests PRIVATE /W3 /permissive- /EHsc)
     endif()
     add_test(NAME overlay_window_geometry_regressions COMMAND overlay_window_geometry_tests)
+    add_executable(uvc_mode_scorer_tests
+        "${CMAKE_SOURCE_DIR}/tests/uvc_mode_scorer_tests.cpp"
+        "${SRC_DIR}/capture/uvc/uvc_common.cpp"
+        "${SRC_DIR}/capture/uvc/uvc_mode_scorer.cpp")
+    target_include_directories(uvc_mode_scorer_tests PRIVATE "${SRC_DIR}")
+    if(MSVC)
+        set_target_properties(uvc_mode_scorer_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(uvc_mode_scorer_tests PRIVATE /W3 /permissive- /EHsc)
+    endif()
+    add_test(NAME uvc_mode_scorer_regressions COMMAND uvc_mode_scorer_tests)
+    add_executable(uvc_probe
+        "${CMAKE_SOURCE_DIR}/tools/uvc_probe.cpp"
+        "${SRC_DIR}/capture/uvc/uvc_common.cpp"
+        "${SRC_DIR}/capture/uvc/uvc_mode_scorer.cpp"
+        "${SRC_DIR}/capture/uvc/uvc_device_enumerator_win.cpp"
+        "${SRC_DIR}/capture/uvc/uvc_capture_win.cpp"
+        "${SRC_DIR}/capture/uvc/uvc_win_string.cpp")
+    target_include_directories(uvc_probe PRIVATE "${SRC_DIR}" "${vision_pipeline_OPENCV_INCLUDE_DIR}")
+    target_compile_definitions(uvc_probe PRIVATE UNICODE _UNICODE _CONSOLE)
+    target_link_libraries(uvc_probe PRIVATE "${vision_pipeline_OPENCV_LIBRARY}" strmiids mf mfplat mfuuid mfreadwrite)
+    if(MSVC)
+        set_target_properties(uvc_probe PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_compile_options(uvc_probe PRIVATE /W3 /permissive- /EHsc)
+    endif()
+    add_dependencies(uvc_probe ai)
     # Exercise the real worker and control loop against fake input. This target
     # is backend independent and does not initialize CUDA, ORT or capture.
     add_executable(input_runtime_tests
