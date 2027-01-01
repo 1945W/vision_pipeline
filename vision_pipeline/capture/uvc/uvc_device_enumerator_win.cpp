@@ -27,6 +27,13 @@
 namespace uvc {
 namespace {
 
+// Declared in some SDK headers; define locally for older Windows SDKs on CI.
+static const GUID kMfVidCapSymbolicLinkName = {
+    0x58abe086,
+    0x8008,
+    0x4efd,
+    {0x91, 0xd4, 0x6d, 0xcb, 0x3c, 0x8b, 0xce, 0x5a}};
+
 int evenDimension(int value)
 {
     return (value % 2 == 0) ? value : value + 1;
@@ -229,7 +236,7 @@ std::vector<CaptureMode> enumerateMediaFoundationModes(const DeviceInfo& device)
             UINT32 linkLength = 0;
             std::string path;
             if (SUCCEEDED(devices[i]->GetAllocatedString(
-                    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK_NAME,
+                    kMfVidCapSymbolicLinkName,
                     &symbolicLink,
                     &linkLength)))
             {
@@ -338,7 +345,7 @@ std::vector<DeviceInfo> listDevices()
                     CoTaskMemFree(friendlyName);
                 }
                 if (SUCCEEDED(mfDevices[i]->GetAllocatedString(
-                        MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK_NAME,
+                        kMfVidCapSymbolicLinkName,
                         &symbolicLink,
                         &length)))
                 {
@@ -445,7 +452,7 @@ int resolveOpenCvIndex(const DeviceInfo& device, CaptureBackend backend)
                 UINT32 length = 0;
                 std::string path;
                 if (SUCCEEDED(mfDevices[i]->GetAllocatedString(
-                        MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK_NAME,
+                        kMfVidCapSymbolicLinkName,
                         &symbolicLink,
                         &length)))
                 {
