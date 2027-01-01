@@ -300,19 +300,6 @@ std::vector<CaptureMode> enumerateMediaFoundationModes(const DeviceInfo& device)
     return modes;
 }
 
-std::string backendLabel(CaptureBackend backend)
-{
-    switch (backend)
-    {
-    case CaptureBackend::MediaFoundation:
-        return "MSMF";
-    case CaptureBackend::DirectShow:
-        return "DSHOW";
-    default:
-        return "AUTO";
-    }
-}
-
 } // namespace
 
 std::vector<DeviceInfo> listDevices()
